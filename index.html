@@ -1,0 +1,2425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro School: Operation Cheat</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Press Start 2P', monospace;
+            color: white;
+            overflow: hidden;
+            user-select: none;
+        }
+        #gameCanvas {
+            background-color: #ff9900;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+            image-rendering: pixelated;
+            border: 15px solid #336699;
+            border-bottom: 25px solid #336699;
+            position: relative;
+        }
+        #crt-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 800px;
+            height: 600px;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            background-size: 100% 4px, 3px 100%;
+            pointer-events: none;
+            z-index: 10;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+<div style="position: relative;">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="crt-overlay"></div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- AUDIO FILES ---
+    const sndGlassBreak = new Audio('glass_break.mp3');
+    const sndTalk = new Audio('talk.mp3');
+    const sndAngryTalk = new Audio('angry_talk.mp3');
+    const sndPunch1 = new Audio('punch1.mp3');
+    const sndPunch2 = new Audio('punch2.mp3');
+
+    // --- GAME STATES ---
+    const STATES = {
+        PLAYING: 1,
+        EVENT_ACTION: 2,
+        CAUGHT: 3,
+        RETURN: 4,
+        DEV_STOP: 5,
+        INTERMISSION: 6,
+        BLACK_SCREEN: 7,
+        FADE: 8,
+        CHOICE: 9,
+        EXAM_VIEW: 10,
+        EXAM_PLAY: 11
+    };
+
+    let currentState = STATES.PLAYING;
+    let currentDay = 1;
+
+    // --- LEVEL SETTINGS & CAMERA ---
+    let levelWidth = 800;
+    let levelHeight = 600;
+    let camX = 0;
+    let camY = 0;
+
+    // --- TYPEWRITER VARIABLES ---
+    let dialogueRunning = false;
+    let isTyping = false;
+    let typewriterIndex = 0;
+    let typewriterTimer = 0;
+    let dialogueWaitTimer = 0;
+    const TYPE_SPEED = 5;
+
+    // --- INPUT ---
+    const keys = { w: false, a: false, s: false, d: false, ArrowUp: false, ArrowLeft: false, ArrowDown: false, ArrowRight: false, Space: false, Escape: false, '1': false, '2': false, '3': false };
+    let mouseDown = false;
+    let canProceedToNext = false; 
+
+    // Accurate Mouse Position
+    function getMousePos(canvas, evt) {
+        let rect = canvas.getBoundingClientRect();
+        let scaleX = canvas.width / (rect.width - 30); 
+        let scaleY = canvas.height / (rect.height - 40); 
+        return {
+            x: (evt.clientX - rect.left - 15) * scaleX,
+            y: (evt.clientY - rect.top - 15) * scaleY
+        };
+    }
+
+    window.addEventListener('keydown', e => { 
+        if(keys.hasOwnProperty(e.key) || keys.hasOwnProperty(e.code)) keys[e.key] = true;
+        
+        // Skip Scene (Debug)
+        if((e.key === 'm' || e.key === 'M') && currentState !== STATES.INTERMISSION && currentState !== STATES.DEV_STOP && currentState !== STATES.BLACK_SCREEN) {
+            dialogueRunning = false;
+            if (currentDay === 1) startIntermission();
+            else if (currentDay === 2) { currentDay = 2.5; startIntermission(); }
+            else if (currentDay === 2.5) { currentDay = 2.9; startIntermission(); }
+            else if (currentDay === 2.9 || currentDay === 3) { currentDay = 4; startIntermission(); }
+            else if (currentDay === 3.9) { currentState = STATES.CHOICE; }
+            else if (currentDay === 4.1 || currentDay === 4.2 || currentDay === 4.3 || currentDay === 4.4 || currentDay === 4.45) {
+                currentDay = 5; startIntermission();
+            }
+            else if (currentDay === 4.5) { currentDay = 5.5; startIntermission(); }
+            else if (currentDay === 5) { currentDay = 6; startIntermission(); }
+            else if (currentDay === 5.5 || currentDay === 6) { currentDay = 7; startIntermission(); }
+        }
+        
+        if(e.key === ' ' && dialogueRunning) advanceDialogue();
+        
+        if(e.key === ' ' && currentState === STATES.INTERMISSION && canProceedToNext) {
+            sndTalk.currentTime = 0;
+            sndTalk.play().catch(()=>{});
+            if (currentDay === 1) startDay2();
+            else if (currentDay === 2.5) startBathroomScene();
+            else if (currentDay === 2.9) startDay3();
+            else if (currentDay === 4) startDay4Intro();
+            else if (currentDay === 5) startDay5();
+            else if (currentDay === 5.5) startDay6Scene();
+            else if (currentDay === 6) startDay6Scene();
+            else if (currentDay === 7) {
+                currentState = STATES.DEV_STOP;
+                initGlitch();
+            }
+        }
+
+        if(e.key === 'Escape' && currentState === STATES.DEV_STOP) location.reload();
+    });
+
+    window.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.key) || keys.hasOwnProperty(e.code)) keys[e.key] = false; });
+    
+    canvas.addEventListener('mousedown', (e) => { 
+        mouseDown = true; 
+        if(dialogueRunning) advanceDialogue();
+
+        if (currentState === STATES.INTERMISSION && canProceedToNext) {
+            sndTalk.currentTime = 0;
+            sndTalk.play().catch(()=>{});
+            if (currentDay === 1) startDay2();
+            else if (currentDay === 2.5) startBathroomScene();
+            else if (currentDay === 2.9) startDay3();
+            else if (currentDay === 4) startDay4Intro();
+            else if (currentDay === 5) startDay5();
+            else if (currentDay === 5.5) startDay6Scene();
+            else if (currentDay === 6) startDay6Scene();
+            else if (currentDay === 7) {
+                currentState = STATES.DEV_STOP;
+                initGlitch();
+            }
+        }
+
+        let pos = getMousePos(canvas, e);
+        let mouseX = pos.x;
+        let mouseY = pos.y;
+
+        // EXAM CLICKS
+        if (currentState === STATES.EXAM_PLAY) {
+            let startIdx = examPage * 4;
+            for (let i = 0; i < 4; i++) {
+                let qIdx = startIdx + i;
+                if (qIdx >= examQuestions.length) break;
+                let baseY = 140 + i * 85;
+                for (let j = 0; j < 4; j++) {
+                    let boxX = 130 + j * 115;
+                    let boxY = baseY + 15;
+                    if (mouseX > boxX - 5 && mouseX < boxX + 25 && mouseY > boxY - 5 && mouseY < boxY + 25) {
+                        examAnswers[qIdx] = j; 
+                    }
+                }
+            }
+            if (examPage === 0 && mouseX > 500 && mouseX < 650 && mouseY > 480 && mouseY < 520) {
+                examPage = 1; 
+            }
+            else if (examPage === 1 && mouseX > 150 && mouseX < 300 && mouseY > 480 && mouseY < 520) {
+                examPage = 0; 
+            }
+            else if (examPage === 1 && mouseX > 500 && mouseX < 650 && mouseY > 480 && mouseY < 520) {
+                submitExam(); 
+            }
+        }
+        else if (currentState === STATES.EXAM_VIEW) {
+            if (examPage === 0 && mouseX > 500 && mouseX < 650 && mouseY > 480 && mouseY < 520) {
+                examPage = 1;
+            }
+            else if (examPage === 1 && mouseX > 150 && mouseX < 300 && mouseY > 480 && mouseY < 520) {
+                examPage = 0;
+            }
+            else if (examPage === 1 && mouseX > 500 && mouseX < 650 && mouseY > 480 && mouseY < 520) {
+                startFade(() => { startDay4LateReturn(); }); 
+            }
+        }
+    });
+
+    canvas.addEventListener('mouseup', () => { mouseDown = false; });
+
+    // --- ENTITIES & VARIABLES ---
+    let dialogues = [];
+    let currentDialogueIndex = 0;
+    
+    let cheatProgress = 0;
+    const MAX_CHEAT = 100;
+    
+    let cameraShake = 0;
+    let devStopTimer = 0;
+    let intermissionTimer = 0;
+    let blackScreenTimer = 0;
+    let flickerTimer = 0;
+    let lookTimer = 0;
+    let fadeTimer = 0;
+    let fadeAction = null;
+    let glitchLines = [];
+    let hitMarkers = [];
+    
+    let inBathroom = false;
+    let inCorridor = false;
+    let inPrincipal = false;
+    let inFight = false;
+    let inStealHub = false;
+    let inRoom = false;
+    let inPark = false;
+    let isNight = false;
+    let isBeaten = false;
+    let shoveCount = 0;
+
+    let doors = [];
+    let paperRoomIndex = 0;
+    let currentRoomIndex = 0;
+
+    // EXAM VARIABLES
+    let examPage = 0;
+    let examAnswers = [-1, -1, -1, -1, -1, -1, -1, -1];
+    let examTimer = 210 * 60; // 3.5 mins
+
+    // 8 Math Questions
+    const examQuestions = [
+        { q: "1) If f(x)=3x^2+5x, what is f'(2)?", options: ["12", "17", "15", "20"], ans: 1 },
+        { q: "2) integral(0 to 3) 2x dx = ?", options: ["6", "9", "12", "3"], ans: 1 },
+        { q: "3) log2(32) + log3(27) = ?", options: ["5", "6", "8", "9"], ans: 2 },
+        { q: "4) sin(30) + cos(60) = ?", options: ["1", "0", "0.5", "2"], ans: 0 },
+        { q: "5) Matrix Det[3 2 ; 1 4] = ?", options: ["14", "12", "10", "8"], ans: 2 },
+        { q: "6) lim(x->2) (x^2-4)/(x-2) = ?", options: ["2", "0", "4", "Undefined"], ans: 2 },
+        { q: "7) Prob. of sum 7 with 2 dice?", options: ["1/6", "1/12", "1/3", "1/4"], ans: 0 },
+        { q: "8) i^4 + i^3 complex result?", options: ["1-i", "1+i", "0", "-1-i"], ans: 0 }
+    ];
+
+    const player = { x: 0, y: 0, startX: 0, startY: 0, radius: 15, speed: 1.5, color: '#0000FF', hp: 100, punchCooldown: 0 }; 
+    const targetStudent = { x: 0, y: 0, radius: 15, color: '#FFFF00' }; 
+    const friendStudent = { x: 0, y: 0, radius: 15, color: '#00FF00' }; 
+    const panicStudent = { x: 0, y: 0, radius: 15, color: '#00FF00', isPanicking: false, jumped: false }; 
+    
+    let fighter1 = null; 
+    let fighter2 = null; 
+
+    let desks = [];
+    let students = []; 
+    let windowsArr = [];
+    let enemies = []; 
+    let safeZones = []; 
+
+    const teacher = {
+        x: 150, y: 80, radius: 18, color: '#FF0000', speed: 1.0, 
+        angle: Math.PI / 2, fovSpan: Math.PI / 4, fovRadius: 200,
+        targetAngle: undefined, targetFovSpan: Math.PI / 4, targetFovRadius: 200,
+        waypoints: [], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+    };
+
+    let day2EventTimer = 0;
+    let day3EventTimer = 0;
+    let eventPhase = 0;
+
+    // --- AUDIO & DIALOGUE FUNCTIONS ---
+    function playBlip(fullText, char) {
+        if (char === '*') {
+            let punch = Math.random() > 0.5 ? sndPunch1 : sndPunch2;
+            punch.currentTime = 0;
+            punch.play().catch(()=>{});
+            cameraShake = 25; 
+            
+            if (inPrincipal) {
+                hitMarkers.push({
+                    x: player.x + (Math.random() * 120 - 60),
+                    y: player.y + (Math.random() * 120 - 60) - 20,
+                    life: 30, 
+                    text: ["BAM!", "POW!", "WHACK!", "SMACK!", "CRASH!"][Math.floor(Math.random() * 5)],
+                    color: ["#ff0000", "#ffff00", "#ff8800"][Math.floor(Math.random() * 3)],
+                    rot: (Math.random() - 0.5) * 0.8
+                });
+            }
+        }
+
+        let isAngry = fullText.includes("I CAN'T") || fullText.includes("WHAT ARE") || 
+                      fullText.includes("AAH!") || fullText.includes("None of your") || 
+                      fullText.includes("BRAIN") || fullText.includes("BLUE BOY!") || 
+                      fullText.includes("EVERYONE") || fullText.includes("STOP IT") || 
+                      fullText.includes("ENOUGH") || fullText.includes("PRINCIPAL:") || fullText.includes("BULLY:") ||
+                      fullText.includes("zero from the exam") || fullText.includes("where are you") || fullText.includes("disgrace") ||
+                      fullText.includes("insane");
+                      
+        let snd = isAngry ? sndAngryTalk : sndTalk;
+        snd.currentTime = 0; 
+        snd.play().catch(() => {});
+    }
+
+    function showDialogue(newDialogues) {
+        dialogues = newDialogues;
+        currentDialogueIndex = 0;
+        typewriterIndex = 0;
+        isTyping = true;
+        typewriterTimer = 0;
+        dialogueWaitTimer = 0;
+        dialogueRunning = true;
+    }
+
+    function getCurrentDialogueInfo() {
+        if (currentDialogueIndex >= dialogues.length) return null;
+        let raw = dialogues[currentDialogueIndex];
+        let parts = raw.split(': ');
+        let speaker = parts[0];
+        let text = parts.slice(1).join(': ');
+        
+        let entity = null;
+        if (speaker === "TEACHER") entity = teacher;
+        else if (speaker === "YOU") entity = player;
+        else if (speaker === "YELLOW") entity = targetStudent;
+        else if (speaker === "FRIEND") entity = friendStudent;
+        else if (speaker === "STUDENT") entity = panicStudent;
+        else if (speaker === "ORANGE") entity = fighter1;
+        else if (speaker === "MAGENTA") entity = fighter2;
+        else if (speaker === "PRINCIPAL") {
+            let principal = enemies.find(e => e.color === '#800080'); 
+            entity = principal ? principal : enemies[0];
+        } 
+        else if (speaker === "BULLY") {
+            let leader = enemies.find(e => e.isLeader);
+            entity = leader ? leader : enemies[0]; 
+        }
+        
+        return { speaker, text, entity };
+    }
+
+    function advanceDialogue() {
+        if (!dialogueRunning) return;
+
+        if (isTyping) {
+            let info = getCurrentDialogueInfo();
+            if (info) typewriterIndex = info.text.length;
+            isTyping = false;
+            dialogueWaitTimer = 0;
+            return;
+        }
+
+        currentDialogueIndex++;
+        typewriterIndex = 0;
+        isTyping = true;
+        dialogueWaitTimer = 0;
+        
+        if (currentDialogueIndex >= dialogues.length) {
+            dialogueRunning = false;
+            handleDialogueEnd();
+        }
+    }
+
+    function startFade(action) {
+        currentState = STATES.FADE;
+        fadeTimer = 0;
+        fadeAction = action;
+    }
+
+    function handleDialogueEnd() {
+        if (currentState === STATES.CAUGHT) {
+            player.x = player.startX;
+            player.y = player.startY;
+            cheatProgress = 0;
+            currentState = STATES.PLAYING;
+            return;
+        }
+
+        if (currentDay === 1) {
+            if (eventPhase === 0) {
+                startFade(() => {
+                    initMapBathroom1();
+                    eventPhase = 1;
+                    showDialogue([
+                        "FRIEND: Bro, 35 again? You have to do something.",
+                        "YOU: I don't know what to do.",
+                        "FRIEND: The yellow guy is a nerd. Get some 'inspiration'."
+                    ]);
+                });
+            } else if (eventPhase === 1) {
+                startFade(() => {
+                    initMapClass(1);
+                    eventPhase = 2; 
+                    teacher.speed = 1.0; 
+                    showDialogue([
+                        "SYSTEM: Approach the Yellow target and HOLD LEFT CLICK to copy.",
+                        "SYSTEM: Be careful not to get caught in the Teacher's FOV!"
+                    ]);
+                });
+            }
+        } else if (currentDay === 2) {
+            if (eventPhase === 1) { eventPhase = 2; currentState = STATES.EVENT_ACTION; }
+            else if (eventPhase === 2.5) { eventPhase = 3; currentState = STATES.EVENT_ACTION; }
+            else if (eventPhase === 6) { eventPhase = 7; currentState = STATES.EVENT_ACTION; }
+        } else if (inBathroom && currentDay === 2.5) {
+            if (eventPhase === 0) eventPhase = 1; 
+            else if (eventPhase === 10) { currentDay = 2.9; startIntermission(); }
+        } else if (currentDay === 3) {
+            if (eventPhase === 2) { eventPhase = 3; currentState = STATES.EVENT_ACTION; }
+            else if (eventPhase === 4) { eventPhase = 5; currentState = STATES.EVENT_ACTION; }
+            else if (eventPhase === 7) { eventPhase = 8; currentState = STATES.EVENT_ACTION; }
+        } else if (currentDay === 3.9) {
+            currentState = STATES.CHOICE;
+        } else if (currentDay === 4.1 && inPrincipal) {
+            startFade(() => { startNightEscape(); });
+        } else if (currentDay === 4.3 && inPrincipal) {
+            startFade(() => { startNightEscape(); }); 
+        } else if (currentDay === 4.4) {
+            startFade(() => { startTardyPrincipal(); }); 
+        } else if (currentDay === 4.45) {
+            // Instantly transition to exam for Stealth Route
+            startFade(() => { startDay5(); }); 
+        } else if (currentDay === 4.5 && eventPhase === 1) {
+            // Fight ended. Escaped school. Skip Final Exam!
+            currentDay = 5.5;
+            startIntermission();
+        } else if (currentDay === 5) {
+            if (eventPhase === 0) {
+                // Start Exam (Only reachable if didn't fight)
+                currentState = STATES.EXAM_PLAY;
+                examPage = 0;
+                examAnswers = [-1, -1, -1, -1, -1, -1, -1, -1];
+                examTimer = 210 * 60; // 3.5 mins
+            } else if (eventPhase === 98 || eventPhase === 99) {
+                currentDay = 6;
+                startIntermission(); // End of exam, proceed to park scene
+            }
+        } else if (currentDay === 6) {
+            currentDay = 7;
+            startIntermission(); // End of part 1
+        }
+    }
+
+    // --- AABB COLLISION ---
+    function checkCollision(newX, newY) {
+        if (inFight || inStealHub || inRoom || inPark) return false; 
+
+        let pBox = { x: newX - 12, y: newY - 12, w: 24, h: 24 }; 
+        for (let desk of desks) {
+            if (pBox.x < desk.x + desk.w && pBox.x + pBox.w > desk.x &&
+                pBox.y < desk.y + desk.h && pBox.y + pBox.h > desk.y) {
+                return true;
+            }
+        }
+        if (inBathroom && currentDay === 2.5) {
+            let tBox = { x: targetStudent.x - 15, y: targetStudent.y - 15, w: 30, h: 30 };
+            if (pBox.x < tBox.x + tBox.w && pBox.x + pBox.w > tBox.x &&
+                pBox.y < tBox.y + tBox.h && pBox.y + pBox.h > tBox.y) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // --- INITIALIZATION ---
+    function initMapClass(day) {
+        levelWidth = 800;
+        levelHeight = 600;
+        player.speed = 1.5;
+        player.color = '#0000FF';
+
+        desks = []; students = []; windowsArr = []; enemies = []; safeZones = []; doors = [];
+        fighter1 = null; fighter2 = null;
+        inBathroom = false; inCorridor = false; inPrincipal = false; inFight = false; isNight = false; inStealHub = false; inRoom = false; inPark = false;
+        
+        teacher.targetAngle = undefined;
+        teacher.fovSpan = Math.PI / 4; 
+        teacher.fovRadius = 200;
+        teacher.targetFovSpan = teacher.fovSpan;
+        teacher.targetFovRadius = teacher.fovRadius;
+        enemies.push(teacher);
+
+        desks.push({ x: 250, y: 10, w: 300, h: 20, isBoard: true });
+        windowsArr.push({ x: 10, y: 180, w: 15, h: 80, broken: false }); 
+        windowsArr.push({ x: 10, y: 380, w: 15, h: 80, broken: false });
+        if (day >= 3) windowsArr[0].broken = true;
+
+        desks.push({ x: 100, y: 80, w: 100, h: 40 }); 
+
+        const startX = 120; const startY = 150;
+        const gapX = 220; const gapY = 85;
+        let targetRow = day === 1 ? 4 : 2; 
+        let targetCol = day === 1 ? 2 : 1;
+
+        for (let row = 0; row < 5; row++) {
+            for (let col = 0; col < 3; col++) {
+                const dx = startX + col * gapX;
+                const dy = startY + row * gapY;
+                desks.push({ x: dx, y: dy, w: 120, h: 40 });
+
+                let seat1 = { x: dx + 30, y: dy + 55, radius: 15, col, row, startX: dx+30, startY: dy+55, isSpectator: false, color: '#00FF00' };
+                let seat2 = { x: dx + 90, y: dy + 55, radius: 15, col, row, startX: dx+90, startY: dy+55, isSpectator: false, color: '#00FF00' };
+
+                if (day === 3) {
+                    if (row === 0 && col === 0) { fighter1 = seat1; fighter1.color = '#FFA500'; fighter1.isSpectator = true; } // ORANGE
+                    if (row === 0 && col === 1) { fighter2 = seat1; fighter2.color = '#FF00FF'; fighter2.isSpectator = true; } // MAGENTA
+                }
+
+                if (row === 4 && col === 0) { 
+                    player.startX = seat1.x; player.startY = seat1.y;
+                    player.x = seat1.x; player.y = seat1.y;
+                    students.push(seat2); 
+                } else if (row === targetRow && col === targetCol) { 
+                    students.push(seat1);
+                    if (day < 3.9 || day >= 5) { 
+                        targetStudent.x = seat2.x; targetStudent.y = seat2.y;
+                    } else {
+                        students.push(seat2); 
+                    }
+                } else if (row === 0 && col === 2) { 
+                    if (day < 3) {
+                        students.push(seat1);
+                        panicStudent.x = seat2.x; panicStudent.y = seat2.y;
+                        panicStudent.startX = seat2.x; panicStudent.startY = seat2.y;
+                    } else {
+                        students.push(seat1);
+                    }
+                } else {
+                    students.push(seat1);
+                    students.push(seat2);
+                }
+            }
+        }
+    }
+
+    function initMapStealHub() {
+        levelWidth = 1600; levelHeight = 600;
+        player.speed = 2.0;
+        inBathroom = false; inCorridor = false; inPrincipal = false; inFight = false; isNight = false; inRoom = false; inPark = false;
+        inStealHub = true; 
+        desks = []; enemies = []; safeZones = []; windowsArr = []; students = [];
+        
+        desks.push({ x: 0, y: 0, w: levelWidth, h: 40, customColor: '#4a4a4a' });
+        desks.push({ x: 0, y: 560, w: levelWidth, h: 40, customColor: '#4a4a4a' });
+        desks.push({ x: 0, y: 0, w: 40, h: 600, customColor: '#4a4a4a' });
+        desks.push({ x: levelWidth - 40, y: 0, w: 40, h: 600, customColor: '#4a4a4a' });
+
+        doors = [
+            {x: 200, name: "Teachers' R."},
+            {x: 600, name: "Principal"},
+            {x: 1000, name: "Counselor"},
+            {x: 1400, name: "Archives"}
+        ];
+
+        safeZones.push({ x: 400, y: 460, w: 100, h: 100 }); 
+        safeZones.push({ x: 1200, y: 460, w: 100, h: 100 }); 
+
+        enemies.push({ x: 400, y: 300, radius: 18, color: '#FF0000', speed: 1.5, angle: 0, fovSpan: Math.PI/4, fovRadius: 200, targetFovSpan: Math.PI/4, targetFovRadius: 200, waypoints: [{x:100,y:300},{x:700,y:300}], currentWaypoint:0, waitTime:0, walkCycle:0 });
+        enemies.push({ x: 1200, y: 400, radius: 18, color: '#7f8c8d', speed: 2.2, angle: 0, fovSpan: Math.PI/6, fovRadius: 250, targetFovSpan: Math.PI/6, targetFovRadius: 250, waypoints: [{x:1500,y:400},{x:800,y:400}], currentWaypoint:0, waitTime:0, walkCycle:0 });
+
+        player.startX = 50; player.startY = 300;
+    }
+
+    function initMapRoom(index) {
+        levelWidth = 800; levelHeight = 600;
+        inStealHub = false; inRoom = true; inCorridor = false; inPark = false;
+        currentRoomIndex = index;
+        desks = []; enemies = []; safeZones = []; doors = []; windowsArr = []; students = [];
+        
+        desks.push({ x: 0, y: 0, w: levelWidth, h: 40, customColor: '#2c3e50' });
+        desks.push({ x: 0, y: 560, w: levelWidth, h: 40, customColor: '#2c3e50' });
+        desks.push({ x: 0, y: 0, w: 40, h: 600, customColor: '#2c3e50' });
+        desks.push({ x: levelWidth - 40, y: 0, w: 40, h: 600, customColor: '#2c3e50' });
+
+        if (index === 0) { // Teachers' room
+            desks.push({x: 150, y: 150, w: 120, h: 80, customColor: '#5c4033'}); 
+            desks.push({x: 150, y: 350, w: 120, h: 80, customColor: '#5c4033'}); 
+            desks.push({x: 500, y: 200, w: 100, h: 200, customColor: '#8B4513', isSearchable: true}); 
+            safeZones.push({x: 450, y: 150, w: 200, h: 300, customColor: '#34495e'}); 
+        } else if (index === 1) { // Principal
+            safeZones.push({x: 200, y: 100, w: 400, h: 350, customColor: '#800000'}); 
+            desks.push({x: 300, y: 150, w: 200, h: 100, customColor: '#3e2723', isSearchable: true}); 
+            desks.push({x: 100, y: 100, w: 50, h: 200, customColor: '#222'}); 
+        } else if (index === 2) { // Counselor
+            safeZones.push({x: 300, y: 200, w: 200, h: 200, customColor: '#27ae60'}); 
+            desks.push({x: 100, y: 150, w: 80, h: 150, customColor: '#2c3e50'}); 
+            desks.push({x: 600, y: 150, w: 80, h: 150, customColor: '#2c3e50'}); 
+            desks.push({x: 350, y: 150, w: 100, h: 80, customColor: '#8B4513', isSearchable: true}); 
+        } else { // Archive
+            for(let i=0; i<4; i++) {
+                desks.push({x: 100 + i*120, y: 100, w: 40, h: 300, customColor: '#7f8c8d'}); 
+            }
+            desks.push({x: 600, y: 250, w: 100, h: 100, customColor: '#8B4513', isSearchable: true}); 
+        }
+
+        player.x = 400; player.y = 500;
+    }
+
+    function initMapBathroom1() {
+        levelWidth = 800; levelHeight = 600; player.speed = 1.5;
+        inBathroom = true; inCorridor = false; inPrincipal = false; inFight = false; isNight = false; inStealHub = false; inRoom = false; inPark = false;
+        desks = []; students = []; windowsArr = []; enemies = []; safeZones = []; doors = [];
+        
+        desks.push({ x: 50, y: 50, w: 700, h: 40, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 50, y: 50, w: 40, h: 500, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 710, y: 50, w: 40, h: 500, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 100, y: 90, w: 300, h: 30, isBoard: false, customColor: '#ddd' }); 
+        
+        player.x = 400; player.y = 400;
+        friendStudent.x = 400; friendStudent.y = 250;
+    }
+
+    function initMapBathroom2() {
+        levelWidth = 800; levelHeight = 600; player.speed = 1.5;
+        inBathroom = true; inCorridor = false; inPrincipal = false; inFight = false; isNight = false; inStealHub = false; inRoom = false; inPark = false;
+        desks = []; students = []; windowsArr = []; enemies = []; safeZones = []; doors = []; shoveCount = 0;
+        
+        desks.push({ x: 50, y: 50, w: 700, h: 40, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 50, y: 50, w: 40, h: 500, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 710, y: 50, w: 40, h: 500, isBoard: false, customColor: '#444' }); 
+        desks.push({ x: 100, y: 90, w: 300, h: 30, isBoard: false, customColor: '#ddd' }); 
+        
+        player.x = 400; player.y = 400;
+        targetStudent.x = 400; targetStudent.y = 250;
+    }
+
+    function initMapCorridor() {
+        levelWidth = 3200; levelHeight = 600; 
+        player.speed = 2.0; 
+        inBathroom = false; inCorridor = true; inPrincipal = false; inFight = false; inStealHub = false; inRoom = false; inPark = false;
+        desks = []; students = []; windowsArr = []; enemies = []; safeZones = []; doors = [];
+        
+        desks.push({ x: 0, y: 0, w: levelWidth, h: 40, customColor: '#4a4a4a' });
+        desks.push({ x: 0, y: 560, w: levelWidth, h: 40, customColor: '#4a4a4a' });
+        desks.push({ x: 0, y: 0, w: 40, h: 600, customColor: '#4a4a4a' });
+        desks.push({ x: levelWidth - 40, y: 0, w: 40, h: 600, customColor: '#4a4a4a' });
+
+        desks.push({ x: 400, y: 40, w: 40, h: 400, customColor: '#34495e' }); 
+        desks.push({ x: 800, y: 160, w: 40, h: 400, customColor: '#34495e' }); 
+        desks.push({ x: 1300, y: 40, w: 40, h: 200, customColor: '#34495e' }); 
+        desks.push({ x: 1300, y: 360, w: 40, h: 200, customColor: '#34495e' }); 
+        desks.push({ x: 1800, y: 200, w: 200, h: 200, customColor: '#34495e' }); 
+        desks.push({ x: 2300, y: 40, w: 40, h: 300, customColor: '#34495e' });
+        desks.push({ x: 2600, y: 300, w: 40, h: 260, customColor: '#34495e' });
+
+        safeZones.push({ x: 250, y: 40, w: 60, h: 60 }); 
+        safeZones.push({ x: 400, y: 460, w: 80, h: 80 }); 
+        safeZones.push({ x: 800, y: 60, w: 80, h: 80 }); 
+        safeZones.push({ x: 1500, y: 500, w: 80, h: 60 }); 
+        safeZones.push({ x: 2100, y: 40, w: 80, h: 60 });
+        safeZones.push({ x: 2400, y: 400, w: 80, h: 60 });
+
+        if (isNight) {
+            safeZones.forEach(sz => { 
+                sz.x += sz.w * 0.25; sz.y += sz.h * 0.25; 
+                sz.w *= 0.5; sz.h *= 0.5; 
+            }); 
+        }
+
+        player.startX = 90; player.startY = 90;
+        player.x = 90; player.y = 90;
+
+        enemies.push({
+            x: 300, y: 300, radius: 18, color: '#FF0000', speed: 1.2,
+            angle: Math.PI / 2, fovSpan: Math.PI / 4, fovRadius: 180, targetFovSpan: Math.PI / 4, targetFovRadius: 180,
+            waypoints: [{x: 300, y: 100}, {x: 300, y: 500}], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        enemies.push({
+            x: 600, y: 100, radius: 18, color: '#FF0000', speed: 1.2,
+            angle: Math.PI / 2, fovSpan: Math.PI / 4, fovRadius: 180, targetFovSpan: Math.PI / 4, targetFovRadius: 180,
+            waypoints: [{x: 600, y: 500}, {x: 600, y: 100}], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        enemies.push({ 
+            x: 900, y: 100, radius: 18, color: '#7f8c8d', speed: 1.8,
+            angle: 0, fovSpan: Math.PI / 6, fovRadius: 200, targetFovSpan: Math.PI / 6, targetFovRadius: 200,
+            waypoints: [{x: 1200, y: 100}, {x: 900, y: 100}], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        enemies.push({ 
+            x: 1320, y: 280, radius: 15, color: '#e67e22', speed: 0,
+            angle: 0, fovSpan: Math.PI / 3, fovRadius: 130, targetFovSpan: Math.PI / 3, targetFovRadius: 130,
+            waypoints: [{x: 1320, y: 280}], currentWaypoint: 0, waitTime: 0, walkCycle: 0,
+            isSnitch: true 
+        });
+
+        enemies.push({ 
+            x: 1750, y: 150, radius: 18, color: '#FF0000', speed: 1.2,
+            angle: 0, fovSpan: Math.PI / 4, fovRadius: 180, targetFovSpan: Math.PI / 4, targetFovRadius: 180,
+            waypoints: [
+                {x: 2050, y: 150}, {x: 2050, y: 450}, 
+                {x: 1750, y: 450}, {x: 1750, y: 150}
+            ], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        enemies.push({ 
+            x: 2200, y: 500, radius: 18, color: '#7f8c8d', speed: 1.8,
+            angle: -Math.PI / 2, fovSpan: Math.PI / 6, fovRadius: 200, targetFovSpan: Math.PI / 6, targetFovRadius: 200,
+            waypoints: [{x: 2200, y: 100}, {x: 2200, y: 500}], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        enemies.push({ 
+            x: 2800, y: 300, radius: 18, color: '#FF0000', speed: 1.2,
+            angle: Math.PI / 2, fovSpan: Math.PI / 4, fovRadius: 200, targetFovSpan: Math.PI / 4, targetFovRadius: 200,
+            waypoints: [{x: 2800, y: 100}, {x: 2800, y: 500}], currentWaypoint: 0, waitTime: 0, walkCycle: 0
+        });
+
+        if (isNight) {
+            enemies.forEach(e => {
+                e.targetFovRadius = e.fovRadius * 0.5;
+                e.fovRadius = e.targetFovRadius;
+            });
+        }
+    }
+
+    function initMapPrincipal() {
+        levelWidth = 800; levelHeight = 600; player.speed = 1.5;
+        inBathroom = false; inCorridor = false; inPrincipal = true; inFight = false; isNight = false; inStealHub = false; inRoom = false; inPark = false;
+        desks = []; enemies = []; students = []; windowsArr = []; safeZones = []; doors = [];
+        
+        desks.push({ x: 250, y: 200, w: 300, h: 100, customColor: '#8B4513' });
+        
+        player.x = 400; player.y = 400;
+        let principal = { x: 400, y: 150, radius: 25, color: '#800080' }; 
+        enemies.push(principal); 
+    }
+
+    function initMapFight() {
+        levelWidth = 800; levelHeight = 600; player.speed = 2.5; 
+        inBathroom = false; inCorridor = false; inPrincipal = false; inFight = true; isNight = false; inStealHub = false; inRoom = false; inPark = false;
+        desks = []; enemies = []; students = []; windowsArr = []; safeZones = []; doors = [];
+        
+        player.x = 400; player.y = 500; player.hp = 100; player.punchCooldown = 0;
+        
+        enemies.push({
+            x: 400, y: 100, radius: 22, color: '#880088', speed: 1.6,
+            hp: 150, maxHp: 150, vx: 0, vy: 0, cooldown: 0, isThug: true, isLeader: true, calledBackup: false, state: 'approach'
+        });
+
+        let spawnPoints = [ {x: 100, y: 150}, {x: 700, y: 150}, {x: 400, y: 250} ];
+        for(let i=0; i<3; i++) {
+            enemies.push({
+                x: spawnPoints[i].x, y: spawnPoints[i].y, radius: 18, color: '#880000', speed: 1.2 + Math.random()*0.6,
+                hp: 50, maxHp: 50, vx: 0, vy: 0, cooldown: 0, isThug: true, state: 'approach'
+            });
+        }
+    }
+
+    function initMapPark() {
+        levelWidth = 800; levelHeight = 600; player.speed = 0; 
+        inBathroom = false; inCorridor = false; inPrincipal = false; inFight = false; isNight = false; inStealHub = false; inRoom = false; inPark = true;
+        desks = []; enemies = []; students = []; windowsArr = []; safeZones = []; doors = [];
+
+        // Grass background is handled in draw() loop using inPark flag
+        safeZones.push({ x: 0, y: 300, w: 800, h: 100, customColor: '#95a5a6' }); // Stone walking path
+        desks.push({ x: 370, y: 280, w: 100, h: 30, customColor: '#8B4513' }); // Park Bench
+
+        player.x = 280; player.y = 350; player.hp = 100;
+        panicStudent.x = 420; panicStudent.y = 295;
+        panicStudent.isPanicking = false;
+    }
+
+    // --- DAY STARTS ---
+    function startDay1() {
+        currentDay = 1; cheatProgress = 0; flickerTimer = 0; canProceedToNext = false;
+        initMapClass(1);
+        
+        teacher.x = 150; teacher.y = 80; teacher.speed = 0; 
+        teacher.fovSpan = Math.PI / 4; teacher.fovRadius = 200;
+        teacher.targetFovSpan = teacher.fovSpan; teacher.targetFovRadius = teacher.fovRadius;
+        
+        teacher.waypoints = [
+            { x: 290, y: 135 }, { x: 740, y: 135 }, { x: 740, y: 565 }, 
+            { x: 510, y: 565 }, { x: 510, y: 135 }, { x: 290, y: 135 }
+        ];
+        teacher.currentWaypoint = 0;
+
+        eventPhase = 0; currentState = STATES.PLAYING;
+        showDialogue(["TEACHER: Exam results are out... You got 35 again.", "YOU: ..."]);
+    }
+
+    function startIntermission() {
+        currentState = STATES.INTERMISSION;
+        intermissionTimer = 0;
+        canProceedToNext = false;
+    }
+
+    function startDay2() {
+        currentState = STATES.PLAYING; currentDay = 2; cheatProgress = 0; eventPhase = 0; day2EventTimer = 0;
+        panicStudent.isPanicking = false; panicStudent.jumped = false; flickerTimer = 0; canProceedToNext = false;
+        
+        initMapClass(2); 
+
+        teacher.x = targetStudent.x - 30; teacher.y = targetStudent.y; teacher.speed = 1.0;
+        teacher.fovSpan = Math.PI / 2.5; teacher.fovRadius = 150;
+        teacher.targetFovSpan = teacher.fovSpan; teacher.targetFovRadius = teacher.fovRadius;
+        
+        teacher.waypoints = [ { x: 290, y: 297 }, { x: 510, y: 297 }, { x: 510, y: 382 }, { x: 290, y: 382 } ];
+        teacher.currentWaypoint = 0;
+
+        showDialogue([
+            "TEACHER: 2nd Exam started. I've got my eyes on you, BLUE BOY!",
+            "YOU: Damn it... He's not leaving the target.",
+            "YOU: It's impossible to approach without a miracle."
+        ]);
+    }
+
+    function startBathroomScene() {
+        initMapBathroom2();
+        eventPhase = 0; canProceedToNext = false; currentState = STATES.PLAYING; 
+
+        showDialogue([
+            "YELLOW: Hey! I saw what you did in the exam.",
+            "YELLOW: Why are you doing this? It's stealing!",
+            "YOU: None of your business! Does it bother you?",
+            "YELLOW: Don't do it again, or I'll tell the teacher.",
+            "YOU: Who are you going to tell?!",
+            "SYSTEM: Walk towards Yellow and HOLD LEFT CLICK to shove him into the wall!"
+        ]);
+    }
+
+    function startDay3() {
+        currentState = STATES.PLAYING; currentDay = 3; cheatProgress = 0; eventPhase = 0; day3EventTimer = 0;
+        flickerTimer = 0; canProceedToNext = false;
+        
+        initMapClass(3); 
+
+        teacher.x = 150; teacher.y = 80; teacher.speed = 1.0;
+        teacher.fovSpan = Math.PI / 4; teacher.fovRadius = 200;
+        teacher.targetFovSpan = teacher.fovSpan; teacher.targetFovRadius = teacher.fovRadius;
+        
+        teacher.waypoints = [
+            { x: 290, y: 135 }, { x: 740, y: 135 }, { x: 740, y: 565 }, 
+            { x: 510, y: 565 }, { x: 510, y: 135 }, { x: 290, y: 135 }
+        ];
+        teacher.currentWaypoint = 0;
+
+        showDialogue([
+            "TEACHER: Day 3 Exams. Everyone back in their seats.",
+            "TEACHER: No looking around.",
+            "YOU: The tension is high today...",
+            "SYSTEM: Wait for an opportunity."
+        ]);
+    }
+
+    function startDay4Intro() {
+        currentState = STATES.PLAYING; currentDay = 3.9; 
+        initMapClass(4); 
+
+        teacher.x = 400; teacher.y = 80; teacher.speed = 0;
+        
+        showDialogue([
+            "FRIEND: Bro... the nerd didn't come to school today.",
+            "YOU: Wait... what?! Then who am I going to copy from?!",
+            "FRIEND: You're doomed. Prepare for a fat zero.",
+            "YOU: No... I can't let this happen.",
+            "YOU: I need a new plan..."
+        ]);
+    }
+
+    function startDay4Escape() {
+        currentState = STATES.PLAYING; currentDay = 4.1; 
+        initMapCorridor();
+    }
+
+    function startDay4StealHub() {
+        currentState = STATES.PLAYING; currentDay = 4.3;
+        paperRoomIndex = Math.floor(Math.random() * 4); 
+        initMapStealHub();
+        player.x = 50; player.y = 300;
+        showDialogue(["SYSTEM: Wander the rooms and find the Advanced Math hidden answer key!", "SYSTEM: You can enter rooms by approaching doors and pressing W."]);
+    }
+
+    function startDay4LateReturn() {
+        currentState = STATES.PLAYING; currentDay = 4.4;
+        initMapClass(4);
+        player.x = 400; player.y = 550; 
+        showDialogue(["TEACHER: The exam has started, where are you?!", "TEACHER: Go to the principal's office immediately and get a LATE PASS!"]);
+    }
+
+    function startTardyPrincipal() {
+        currentState = STATES.EVENT_ACTION; currentDay = 4.45;
+        initMapPrincipal();
+        player.x = 400; player.y = 500;
+        showDialogue([
+            "PRINCIPAL: Being late on an exam day?!",
+            "PRINCIPAL: What an irresponsible and undisciplined child!",
+            "PRINCIPAL: Take this late pass and return to your class immediately!"
+        ]);
+    }
+
+    function startPrincipalScene() {
+        currentState = STATES.EVENT_ACTION; 
+        initMapPrincipal();
+        showDialogue([
+            "PRINCIPAL: What is the meaning of this?!",
+            "PRINCIPAL: Skipping an exam in MY school?!",
+            "YOU: I- I can explain...",
+            "PRINCIPAL: NO EXCUSES! PREPARE YOURSELF!",
+            "SYSTEM: *PUNCH* *SMACK* *BAM* *WHACK* *CRASH* *POW*",
+            "PRINCIPAL: You will stay here until midnight! DETENTION!"
+        ]);
+    }
+
+    function startNightEscape() {
+        currentState = STATES.PLAYING; currentDay = 4.2; isNight = true;
+        initMapCorridor(); 
+        showDialogue([
+            "SYSTEM: You wake up. It's pitch black.",
+            "YOU: My head hurts... What time is it?",
+            "YOU: I need to get out of here. But there are night guards.",
+            "SYSTEM: Vision is extremely limited! Escaping is harder now."
+        ]);
+    }
+
+    function startFightScene() {
+        currentState = STATES.PLAYING; currentDay = 4.5; eventPhase = 0;
+        initMapFight();
+        showDialogue([
+            "BULLY: Well, well. Look who managed to escape.",
+            "BULLY: Thought you could cheat your way out of everything?",
+            "YOU: Who are you?! Get out of my way!",
+            "BULLY: Let's teach this cheater a lesson, boys!",
+            "SYSTEM: Use WASD to move, CLICK to PUNCH. Defend yourself!"
+        ]);
+    }
+
+    function startDay5() {
+        currentState = STATES.PLAYING; currentDay = 5; cheatProgress = 0; eventPhase = 0; flickerTimer = 0;
+        initMapClass(5); 
+
+        let msg = ["TEACHER: So you got your late pass. Sit down.", "SYSTEM: ADVANCED MATH FINAL BEGINS... Remember the answers!"];
+        showDialogue(msg);
+    }
+    
+    function startDay6Scene() {
+        currentState = STATES.EVENT_ACTION; currentDay = 6; 
+        initMapPark();
+        showDialogue([
+            "YOU: Wait... You're alive?!",
+            "STUDENT: Alive? Of course I'm alive. Why wouldn't I be?",
+            "YOU: You jumped out of a second-story window during the exam!",
+            "STUDENT: Yeah, I aimed for the bushes. Figured a sprained ankle was better than failing that test.",
+            "YOU: You're insane. Everyone thought you were dead.",
+            "STUDENT: Well, I got a week off school. Worth it. How did your exams go?",
+            "YOU: Let's just say... I found my own way to survive.",
+            "SYSTEM: You head back home. The first chapter of your cheating journey concludes."
+        ]);
+    }
+
+    function submitExam() {
+        let correctCount = 0;
+        for(let i=0; i<8; i++) {
+            if(examAnswers[i] === examQuestions[i].ans) correctCount++;
+        }
+        if (correctCount >= 5) {
+            showDialogue([
+                "TEACHER: Incredible... You got most of the questions right.",
+                "TEACHER: I guess you had a math genius inside you.",
+                "SYSTEM: You successfully passed the exam! (" + correctCount + "/8 correct)"
+            ]);
+            eventPhase = 99;
+        } else {
+            showDialogue([
+                "TEACHER: What a disgrace! You failed again!",
+                "TEACHER: You learned nothing!",
+                "SYSTEM: You got a zero from the exam... (" + correctCount + "/8 correct)"
+            ]);
+            eventPhase = 98;
+        }
+        currentState = STATES.EVENT_ACTION;
+    }
+
+    // --- LOGIC ---
+    function movePlayer() {
+        if (currentState === STATES.CAUGHT || inPrincipal || inRoom || inStealHub || inPark) {
+            if(currentState === STATES.CAUGHT || inPrincipal || inPark) return;
+        }
+
+        let dx = 0, dy = 0;
+        if (keys.w || keys.ArrowUp) dy -= player.speed;
+        if (keys.s || keys.ArrowDown) dy += player.speed;
+        if (keys.a || keys.ArrowLeft) dx -= player.speed;
+        if (keys.d || keys.ArrowRight) dx += player.speed;
+
+        if (dx !== 0 && dy !== 0) {
+            dx *= 0.707; dy *= 0.707; 
+        }
+
+        let boundX = player.x + dx;
+        if (boundX < 20) boundX = 20;
+        if (boundX > levelWidth - 20) boundX = levelWidth - 20; 
+        
+        let boundY = player.y + dy;
+        if (boundY < 20) boundY = 20;
+        if (boundY > levelHeight - 20) boundY = levelHeight - 20;
+
+        if (!checkCollision(boundX, player.y)) {
+            player.x = boundX;
+        }
+        if (!checkCollision(player.x, boundY)) {
+            player.y = boundY;
+        }
+    }
+
+    function handleShoving() {
+        if (eventPhase !== 1) return;
+
+        let distToTarget = Math.sqrt(Math.pow(player.x - targetStudent.x, 2) + Math.pow(player.y - targetStudent.y, 2));
+        
+        if (distToTarget < 50 && mouseDown) {
+            let punch = Math.random() > 0.5 ? sndPunch1 : sndPunch2;
+            punch.currentTime = 0;
+            punch.play().catch(e => {});
+
+            let dx = targetStudent.x - player.x;
+            let dy = targetStudent.y - player.y;
+            let angle = Math.atan2(dy, dx);
+            
+            targetStudent.x += Math.cos(angle) * 35;
+            targetStudent.y += Math.sin(angle) * 35;
+            
+            if (targetStudent.x < 110) targetStudent.x = 110;
+            if (targetStudent.x > 690) targetStudent.x = 690;
+            if (targetStudent.y < 140) targetStudent.y = 140; 
+
+            cameraShake = 15;
+            shoveCount++;
+            mouseDown = false; 
+
+            if (shoveCount >= 4 || targetStudent.y <= 140) {
+                eventPhase = 2; 
+                showDialogue([
+                    "YELLOW: AAH! Please stop! Okay!",
+                    "YELLOW: I won't tell anyone, I swear!",
+                    "YOU: Be smart.",
+                    "..."
+                ]);
+                eventPhase = 10; 
+            }
+        }
+    }
+
+    function updateEnemies() {
+        if (dialogueRunning || inFight || inRoom || inPark) return; 
+
+        for (let e of enemies) {
+            if (e.speed === 0 && !e.isSnitch) continue; 
+
+            if (e.isSnitch) {
+                e.angle += 0.015; 
+                continue;
+            }
+
+            if (e.waitTime > 0) {
+                e.waitTime--;
+                continue;
+            }
+
+            let wp = e.waypoints[e.currentWaypoint];
+            let dx = wp.x - e.x;
+            let dy = wp.y - e.y;
+            let dist = Math.sqrt(dx*dx + dy*dy);
+
+            if (dist < 5) {
+                e.currentWaypoint = (e.currentWaypoint + 1) % e.waypoints.length;
+                e.waitTime = 60; 
+                e.walkCycle = 0;
+            } else {
+                e.x += (dx / dist) * e.speed;
+                e.y += (dy / dist) * e.speed;
+                e.walkCycle += e.speed * 0.15; 
+                
+                let targetAng = Math.atan2(dy, dx);
+                let angleDiff = targetAng - e.angle;
+                while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                e.angle += angleDiff * 0.1;
+            }
+        }
+    }
+
+    function checkCaught() {
+        if (inBathroom || inPrincipal || inFight || inRoom || inPark) return false; 
+        if (currentState === STATES.EVENT_ACTION || currentState === STATES.BLACK_SCREEN || currentState === STATES.FADE) return false;
+        if (currentDay === 1 && eventPhase < 2) return false;
+        if (currentDay === 3 && eventPhase > 0 && eventPhase < 6) return false; 
+        if (currentDay === 3.9 || currentDay >= 5) return false; 
+
+        if (inCorridor || inStealHub) {
+            for (let sz of safeZones) {
+                if (player.x > sz.x && player.x < sz.x + sz.w &&
+                    player.y > sz.y && player.y < sz.y + sz.h) {
+                    return false; 
+                }
+            }
+        } else {
+            let distToStart = Math.hypot(player.x - player.startX, player.y - player.startY);
+            if (distToStart < 30) return false; 
+        }
+
+        for (let e of enemies) {
+            if (e.fovRadius <= 0) continue;
+
+            ctx.beginPath();
+            ctx.moveTo(e.x, e.y);
+            let p1x = e.x + Math.cos(e.angle - e.fovSpan) * e.fovRadius;
+            let p1y = e.y + Math.sin(e.angle - e.fovSpan) * e.fovRadius;
+            let p2x = e.x + Math.cos(e.angle + e.fovSpan) * e.fovRadius;
+            let p2y = e.y + Math.sin(e.angle + e.fovSpan) * e.fovRadius;
+            ctx.lineTo(p1x, p1y);
+            ctx.lineTo(p2x, p2y);
+            ctx.closePath();
+            
+            if (ctx.isPointInPath(player.x, player.y)) {
+                if (inCorridor || inStealHub) {
+                    if (isNight) {
+                        showDialogue(["GUARD: Hey! Who's there?!", "SYSTEM: Caught! You hid and waited another hour."]);
+                        player.x = player.startX; player.y = player.startY; 
+                        return true;
+                    } else {
+                        startPrincipalScene();
+                    }
+                } else {
+                    currentState = STATES.CAUGHT;
+                    showDialogue(["TEACHER: BLUE BOY! What are you doing there?!", "SYSTEM: Caught. Return to your seat."]);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function updateCheating() {
+        if (inBathroom || inCorridor || inPrincipal || inFight || inStealHub || inRoom || inPark) return;
+        if (currentDay === 1 && eventPhase < 2) return; 
+        if (currentDay === 3 && eventPhase < 6) return; 
+
+        let distToTarget = Math.sqrt(Math.pow(player.x - targetStudent.x, 2) + Math.pow(player.y - targetStudent.y, 2));
+        
+        if (distToTarget < 40 && mouseDown) {
+            let increment = isBeaten ? 0.05 : 0.15; 
+            if (currentDay === 3 && eventPhase >= 6 && eventPhase <= 7) {
+                increment = 0.3; 
+            }
+            
+            cheatProgress += increment;
+            
+            if (cheatProgress >= MAX_CHEAT) {
+                cheatProgress = MAX_CHEAT;
+                currentState = STATES.RETURN;
+            }
+        }
+    }
+
+    function handleDay2Event() {
+        if (eventPhase === 0) {
+            day2EventTimer++;
+            if (day2EventTimer > 350) { 
+                eventPhase = 1;
+                panicStudent.isPanicking = true;
+                cameraShake = 20;
+                showDialogue(["STUDENT: I CAN'T DO IT! I CAN'T DO IT ANYMORE!", "STUDENT: MY BRAIN IS MELTING! I CAN'T TAKE IT!"]);
+            }
+        }
+        else if (eventPhase === 2 && currentState === STATES.EVENT_ACTION) {
+            panicStudent.x -= 6; 
+            if (panicStudent.x <= 40) {
+                eventPhase = 2.5; 
+                teacher.targetAngle = Math.atan2(panicStudent.y - teacher.y, panicStudent.x - teacher.x);
+                teacher.targetFovSpan = Math.PI / 16; 
+                teacher.targetFovRadius = 500;
+                showDialogue(["TEACHER: WHAT ARE YOU DOING?!", "TEACHER: GET BACK TO YOUR SEAT NOW! DON'T DO IT!"]);
+            }
+        }
+        else if (eventPhase === 3 && currentState === STATES.EVENT_ACTION) {
+            panicStudent.x -= 15; 
+            if (panicStudent.x < -30) {
+                eventPhase = 4;
+                currentState = STATES.BLACK_SCREEN;
+                blackScreenTimer = 0;
+                sndGlassBreak.play().catch(e => {});
+            }
+        }
+        else if (eventPhase === 5 && currentState === STATES.EVENT_ACTION) {
+            let tx = 80, ty = panicStudent.y;
+            let distT = Math.hypot(tx - teacher.x, ty - teacher.y);
+            if (distT > 5) {
+                teacher.x += (tx - teacher.x) / distT * 3;
+                teacher.y += (ty - teacher.y) / distT * 3;
+                teacher.targetAngle = Math.atan2(ty - teacher.y, tx - teacher.x);
+            } else {
+                lookTimer++;
+            }
+
+            students.forEach(s => {
+                if (s.isSpectator) {
+                    let dist = Math.hypot(s.targetX - s.x, s.targetY - s.y);
+                    if (dist > 3) {
+                        s.x += (s.targetX - s.x) / dist * 3;
+                        s.y += (s.targetY - s.y) / dist * 3;
+                    }
+                    
+                    students.forEach(other => {
+                        if (s !== other && other.isSpectator) {
+                            let d2 = Math.hypot(other.x - s.x, other.y - s.y);
+                            if (d2 > 0 && d2 < 15) {
+                                let a2 = Math.atan2(s.y - other.y, s.x - other.x);
+                                s.x += Math.cos(a2) * 1.5;
+                                s.y += Math.sin(a2) * 1.5;
+                            }
+                        }
+                    });
+                }
+            });
+
+            if (lookTimer > 250) { 
+                eventPhase = 6;
+                showDialogue(["TEACHER: EVERYONE GET BACK TO YOUR SEATS!", "TEACHER: DO NOT LOOK AT THE WINDOW!"]);
+            }
+        }
+        else if (eventPhase === 7 && currentState === STATES.EVENT_ACTION) {
+            let allSeated = true;
+            
+            students.forEach(s => {
+                if (s.isSpectator) {
+                    let dist = Math.hypot(s.startX - s.x, s.startY - s.y);
+                    if (dist > 3) {
+                        s.x += (s.startX - s.x) / dist * 2;
+                        s.y += (s.startY - s.y) / dist * 2;
+                        allSeated = false;
+                    }
+                }
+            });
+
+            let centerTX = 400, centerTY = 135;
+            let distT = Math.hypot(centerTX - teacher.x, centerTY - teacher.y);
+            if (distT > 5) {
+                teacher.x += (centerTX - teacher.x) / distT * 1.5;
+                teacher.y += (centerTY - teacher.y) / distT * 1.5;
+                teacher.targetAngle = Math.atan2(centerTY - teacher.y, centerTX - teacher.x);
+                allSeated = false;
+            }
+
+            if (allSeated) {
+                eventPhase = 8;
+                teacher.speed = 0.5; 
+                teacher.targetFovSpan = Math.PI / 8;
+                teacher.targetFovRadius = 400;
+                
+                teacher.waypoints = [
+                    { x: 290, y: 135 }, { x: 740, y: 135 }, { x: 740, y: 565 }, 
+                    { x: 510, y: 565 }, { x: 510, y: 135 }, { x: 290, y: 135 }
+                ];
+                teacher.currentWaypoint = 0;
+                currentState = STATES.PLAYING;
+            }
+        }
+    }
+
+    function handleDay3Event() {
+        if (eventPhase === 0) {
+            day3EventTimer++;
+            if (day3EventTimer > 900) { 
+                eventPhase = 1;
+                currentState = STATES.EVENT_ACTION;
+                showDialogue(["SYSTEM: Wait for an opportunity."]);
+            }
+        } else if (eventPhase === 1 && currentState === STATES.EVENT_ACTION) {
+            let tx = fighter1.x + 30;
+            let ty = fighter1.y;
+            let dist = Math.hypot(tx - fighter2.x, ty - fighter2.y);
+            if (dist > 3) {
+                fighter2.x += (tx - fighter2.x) / dist * 2;
+                fighter2.y += (ty - fighter2.y) / dist * 2;
+            } else {
+                eventPhase = 2; 
+                teacher.targetAngle = Math.atan2(fighter1.y - teacher.y, fighter1.x - teacher.x);
+                teacher.targetFovSpan = Math.PI / 16; 
+                teacher.targetFovRadius = 500; 
+
+                showDialogue([
+                    "ORANGE: Hey! What are you doing?",
+                    "ORANGE: Are you copying my answers?!",
+                    "MAGENTA: Shut up! Just let me see!",
+                    "ORANGE: Get away from me!"
+                ]);
+            }
+        } else if (eventPhase === 3 && currentState === STATES.EVENT_ACTION) {
+            eventPhase = 4;
+            cameraShake = 5;
+            day3EventTimer = 0;
+            fighter1.isPanicking = true;
+            fighter2.isPanicking = true;
+            showDialogue([
+                "TEACHER: WHAT IS GOING ON THERE?!",
+                "TEACHER: STOP IT IMMEDIATELY!"
+            ]);
+        } else if (eventPhase === 5 && currentState === STATES.EVENT_ACTION) {
+            let tx = fighter1.startX + 15;
+            let ty = fighter1.startY;
+            let dist = Math.hypot(tx - teacher.x, ty - teacher.y);
+
+            fighter1.x = fighter1.startX + (Math.random() * 6 - 3);
+            fighter1.y = fighter1.startY + (Math.random() * 6 - 3);
+            fighter2.x = fighter1.startX + 30 + (Math.random() * 6 - 3);
+            fighter2.y = fighter1.startY + (Math.random() * 6 - 3);
+            cameraShake = 3;
+
+            if (dist > 5) {
+                teacher.x += (tx - teacher.x) / dist * 3;
+                teacher.y += (ty - teacher.y) / dist * 3;
+                teacher.targetAngle = Math.atan2(ty - teacher.y, tx - teacher.x);
+            } else {
+                eventPhase = 6;
+                teacher.speed = 0;
+                teacher.targetFovRadius = 350;
+                teacher.targetFovSpan = Math.PI / 16;
+                teacher.targetAngle = Math.atan2(fighter2.y - teacher.y, fighter2.x - teacher.x);
+
+                currentState = STATES.PLAYING;
+                showDialogue([
+                    "SYSTEM: Chaos erupted! The teacher is distracted.",
+                    "SYSTEM: This is your chance! Copy the answers fast!"
+                ]);
+            }
+        } else if (eventPhase === 6) {
+            fighter1.x = fighter1.startX + (Math.random() * 10 - 5);
+            fighter1.y = fighter1.startY + (Math.random() * 10 - 5);
+            fighter2.x = fighter1.startX + 30 + (Math.random() * 10 - 5);
+            fighter2.y = fighter1.startY + (Math.random() * 10 - 5);
+            cameraShake = 2;
+
+            if (Math.random() < 0.05) {
+                let punch = Math.random() > 0.5 ? sndPunch1 : sndPunch2;
+                punch.currentTime = 0;
+                punch.play().catch(e => {});
+            }
+
+            day3EventTimer++;
+            if (day3EventTimer > 900) { 
+                eventPhase = 7;
+                currentState = STATES.EVENT_ACTION; 
+                showDialogue(["TEACHER: ENOUGH! BOTH OF YOU TO THE PRINCIPAL!"]);
+            }
+        } else if (eventPhase === 8 && currentState === STATES.EVENT_ACTION) {
+            let tx = 800; 
+            let ty = 100;
+            let dist = Math.hypot(tx - teacher.x, ty - teacher.y);
+            if (dist > 5) {
+                teacher.x += (tx - teacher.x) / dist * 1.5;
+                teacher.y += (ty - teacher.y) / dist * 1.5;
+                fighter1.x += (tx - fighter1.x) / dist * 1.5;
+                fighter1.y += (ty - fighter1.y) / dist * 1.5;
+                fighter2.x += (tx - fighter2.x) / dist * 1.5;
+                fighter2.y += (ty - fighter2.y) / dist * 1.5;
+            } else {
+                fighter1.x = -100; 
+                fighter2.x = -100;
+                fighter1.isPanicking = false;
+                fighter2.isPanicking = false;
+                
+                eventPhase = 9;
+                teacher.speed = 1.0;
+                teacher.currentWaypoint = 0;
+                teacher.targetFovRadius = 250; 
+                teacher.targetFovSpan = Math.PI / 3;
+                currentState = STATES.PLAYING;
+                showDialogue(["SYSTEM: Teacher took them away. He is furious now.", "SYSTEM: Don't get caught!"]);
+            }
+        }
+    }
+
+    function returnToSeat() {
+        let dx = player.startX - player.x;
+        let dy = player.startY - player.y;
+        let dist = Math.sqrt(dx*dx + dy*dy);
+        
+        if (dist < 5) {
+            player.x = player.startX;
+            player.y = player.startY;
+            
+            if (currentDay === 1) startIntermission();
+            else if (currentDay === 2) { currentDay = 2.5; startIntermission(); }
+            else if (currentDay === 3) { currentDay = 4; startIntermission(); }
+            else if (currentDay === 5) { currentDay = 6; startIntermission(); }
+        } else {
+            player.x += (dx / dist) * 5;
+            player.y += (dy / dist) * 5;
+        }
+    }
+
+    function initGlitch() {
+        for(let i=0; i<50; i++) {
+            glitchLines.push({
+                y: Math.random() * canvas.height,
+                h: Math.random() * 10 + 2,
+                speed: Math.random() * 5 + 1
+            });
+        }
+    }
+
+    // --- DRAWING ---
+    function drawEntity(entity, isPlayer=false) {
+        if (!entity) return;
+        if (inFight && entity.isThug && entity.hp <= 0) return;
+
+        let drawX = entity.x;
+        let drawY = entity.y;
+
+        if (entity.speed > 0 && entity.waitTime <= 0 && !inBathroom && !inPrincipal && !inFight && !inRoom && !inPark && !dialogueRunning && !isPlayer) {
+            drawX += Math.cos(entity.walkCycle) * 3;
+            drawY += Math.sin(entity.walkCycle) * 3;
+        }
+
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, entity.radius, 0, Math.PI * 2);
+        ctx.fillStyle = entity.color;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#000';
+        ctx.stroke();
+
+        if (entity.isPanicking) {
+            ctx.fillStyle = (Math.random() > 0.5) ? '#ff0000' : '#ffff00';
+            ctx.fillText("!!", drawX - 10, drawY - 35);
+        }
+
+        if (inBathroom && entity === targetStudent && shoveCount > 0) {
+            ctx.fillStyle = '#fff';
+            ctx.fillText("!", drawX + 10, drawY - 15);
+        }
+
+        if (inFight && entity.isThug) {
+            let hpBarWidth = entity.isLeader ? 40 : 30;
+            ctx.fillStyle = 'red';
+            ctx.fillRect(drawX - hpBarWidth/2, drawY - entity.radius - 15, hpBarWidth, 5);
+            ctx.fillStyle = '#00FF00';
+            ctx.fillRect(drawX - hpBarWidth/2, drawY - entity.radius - 15, hpBarWidth * (entity.hp/entity.maxHp), 5);
+        }
+    }
+
+    function drawFOV() {
+        if (inBathroom || inPrincipal || inFight || inRoom || inPark) return;
+        if (flickerTimer > 0) return;
+
+        ctx.save();
+        for(let e of enemies) {
+            if(e.fovRadius <= 0) continue;
+            ctx.beginPath();
+            ctx.moveTo(e.x, e.y);
+            
+            let p1x = e.x + Math.cos(e.angle - e.fovSpan) * e.fovRadius;
+            let p1y = e.y + Math.sin(e.angle - e.fovSpan) * e.fovRadius;
+            let p2x = e.x + Math.cos(e.angle + e.fovSpan) * e.fovRadius;
+            let p2y = e.y + Math.sin(e.angle + e.fovSpan) * e.fovRadius;
+
+            ctx.lineTo(p1x, p1y);
+            ctx.lineTo(p2x, p2y);
+            ctx.closePath();
+            
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.25)';
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(0, 255, 0, 0.5)';
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function drawCheatBar() {
+        if (inBathroom || inCorridor || inPrincipal || inFight || inStealHub || inRoom || inPark) return;
+        if (currentDay === 1 && eventPhase < 2) return; 
+        if (currentDay === 3 && eventPhase < 6) return;
+        if (currentDay === 3.9 || currentDay >= 4.4) return;
+
+        const barWidth = 30;
+        const barHeight = 400;
+        const x = 750;
+        const y = 100;
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillRect(x, y, barWidth, barHeight);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, barWidth, barHeight);
+
+        const fillHeight = (cheatProgress / MAX_CHEAT) * barHeight;
+        ctx.fillStyle = (cheatProgress === MAX_CHEAT) ? '#00ff00' : (isBeaten ? '#ffaa00' : '#ff0000');
+        ctx.fillRect(x, y + barHeight - fillHeight, barWidth, fillHeight);
+
+        ctx.save();
+        ctx.translate(x + 22, y + barHeight / 2 + 50);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px "Press Start 2P"';
+        ctx.fillText("CHEAT BAR", 0, 0);
+        ctx.restore();
+    }
+
+    function drawSystemDialogue(fullText, typeIndex) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillRect(50, 480, 700, 100);
+        ctx.strokeStyle = '#fff';
+        ctx.strokeRect(50, 480, 700, 100);
+
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px "Press Start 2P"';
+        
+        let textToDraw = fullText.substring(0, typeIndex);
+        
+        // Custom Word Wrap logic
+        let words = textToDraw.split(' ');
+        let lines = [];
+        let currentLine = '';
+        for (let word of words) {
+            let testLine = currentLine + word + ' ';
+            if (ctx.measureText(testLine).width > 650 && currentLine !== '') {
+                lines.push(currentLine);
+                currentLine = word + ' ';
+            } else {
+                currentLine = testLine;
+            }
+        }
+        lines.push(currentLine);
+        
+        for (let i = 0; i < lines.length; i++) {
+            ctx.fillText(lines[i], 70, 520 + i * 25);
+        }
+        
+        ctx.fillStyle = '#aaa';
+        ctx.font = '8px "Press Start 2P"';
+        ctx.fillText("CLICK / SPACE", 600, 570);
+    }
+
+    function drawSpeechBubble(entity, fullText, typeIndex) {
+        let textToDraw = fullText.substring(0, typeIndex);
+        
+        ctx.save();
+        ctx.font = '10px "Press Start 2P"';
+        let padding = 10;
+        let maxWidth = 220;
+        
+        let words = textToDraw.split(' ');
+        let lines = [];
+        let currentLine = '';
+        for (let word of words) {
+            let testLine = currentLine + word + ' ';
+            let metrics = ctx.measureText(testLine);
+            if (metrics.width > maxWidth && currentLine !== '') {
+                lines.push(currentLine);
+                currentLine = word + ' ';
+            } else {
+                currentLine = testLine;
+            }
+        }
+        lines.push(currentLine);
+        
+        let lineHeight = 16;
+        let bubbleWidth = Math.max(80, ctx.measureText(lines[0]||"").width + padding * 2);
+        for(let l of lines) bubbleWidth = Math.max(bubbleWidth, ctx.measureText(l).width + padding * 2);
+        
+        let bubbleHeight = lines.length * lineHeight + padding * 2;
+        
+        let entX = entity.x - camX;
+        let entY = entity.y - camY;
+
+        let bx = entX - bubbleWidth / 2;
+        let by = entY - entity.radius - bubbleHeight - 15;
+        
+        if (bx < 10) bx = 10;
+        if (bx + bubbleWidth > canvas.width - 10) bx = canvas.width - bubbleWidth - 10;
+        
+        let pointerY = by + bubbleHeight;
+        let pointerSign = 1;
+        
+        if (by < 10) { 
+            by = entY + entity.radius + 15;
+            pointerY = by;
+            pointerSign = -1;
+        }
+
+        let ptrX = entX;
+        if (ptrX < bx + 15) ptrX = bx + 15;
+        if (ptrX > bx + bubbleWidth - 15) ptrX = bx + bubbleWidth - 15;
+        
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bubbleWidth, bubbleHeight, 8);
+        ctx.fill();
+        ctx.stroke();
+        
+        ctx.beginPath();
+        ctx.moveTo(ptrX - 5, pointerY);
+        ctx.lineTo(ptrX + 5, pointerY);
+        ctx.lineTo(entX, pointerY + (10 * pointerSign));
+        ctx.fill();
+        ctx.stroke();
+        
+        ctx.fillStyle = '#000';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        for (let i = 0; i < lines.length; i++) {
+            ctx.fillText(lines[i], bx + padding, by + padding + i * lineHeight);
+        }
+        ctx.restore();
+    }
+
+    function drawDialogues() {
+        if (!dialogueRunning) return;
+        
+        let info = getCurrentDialogueInfo();
+        if (!info) return;
+
+        if (isTyping) {
+            typewriterTimer++;
+            if (typewriterTimer >= TYPE_SPEED) {
+                typewriterTimer = 0;
+                typewriterIndex++;
+                let char = info.text.charAt(typewriterIndex - 1);
+                if (char !== ' ' && char !== undefined) {
+                    playBlip(info.text, char);
+                }
+            }
+            if (typewriterIndex >= info.text.length) {
+                isTyping = false;
+            }
+        } else {
+            dialogueWaitTimer++;
+            if (dialogueWaitTimer > 400) { 
+                advanceDialogue();
+            }
+        }
+
+        if (info.entity) {
+            drawSpeechBubble(info.entity, info.text, typewriterIndex);
+        } else {
+            drawSystemDialogue(info.text, typewriterIndex);
+        }
+    }
+
+    function drawIntermission() {
+        intermissionTimer++;
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#fff';
+        ctx.font = '16px "Press Start 2P"';
+        ctx.textAlign = 'center';
+        
+        canProceedToNext = false; 
+
+        if (currentDay === 1) {
+            if (intermissionTimer > 60) ctx.fillText("DAY 1 COMPLETED.", canvas.width/2, 250);
+            if (intermissionTimer > 180) { ctx.fillStyle = '#aaa'; ctx.fillText("Cheating became normal for you...", canvas.width/2, 300); }
+            if (intermissionTimer > 300) { ctx.fillStyle = '#fff'; ctx.fillText("But tomorrow...", canvas.width/2, 350); }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        } 
+        else if (currentDay === 2.5) {
+            if (intermissionTimer > 60) ctx.fillText("RECESS TIME...", canvas.width/2, 250);
+            if (intermissionTimer > 180) { ctx.fillStyle = '#aaa'; ctx.fillText("Boys' Restroom", canvas.width/2, 300); }
+            if (intermissionTimer > 300) canProceedToNext = true;
+        }
+        else if (currentDay === 2.9) {
+            if (intermissionTimer > 60) ctx.fillText("RECESS OVER.", canvas.width/2, 250);
+            if (intermissionTimer > 180) { ctx.fillStyle = '#aaa'; ctx.fillText("Day 3 Exams...", canvas.width/2, 300); }
+            if (intermissionTimer > 300) canProceedToNext = true;
+        }
+        else if (currentDay === 4) {
+            if (intermissionTimer > 60) ctx.fillText("DAY 3 COMPLETED.", canvas.width/2, 250);
+            if (intermissionTimer > 180) { ctx.fillStyle = '#aaa'; ctx.fillText("Chaos was the perfect cover.", canvas.width/2, 300); }
+            if (intermissionTimer > 300) { ctx.fillStyle = '#fff'; ctx.fillText("But Day 4 hides new surprises.", canvas.width/2, 350); }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        }
+        else if (currentDay === 5) {
+            // Stealth Route Intermission (Took the pass, goes to Exam)
+            if (intermissionTimer > 60) {
+                ctx.fillText("DAY 4 COMPLETED.", canvas.width/2, 250);
+            }
+            if (intermissionTimer > 180) {
+                ctx.fillStyle = '#aaa';
+                ctx.fillText("You successfully survived the night.", canvas.width/2, 300);
+            }
+            if (intermissionTimer > 300) {
+                ctx.fillStyle = '#fff';
+                ctx.fillText("DAY 5: FINAL EXAM", canvas.width/2, 350);
+            }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        }
+        else if (currentDay === 5.5) {
+            // Action Route Intermission (Fought and escaped, skipped Exam)
+            if (intermissionTimer > 60) {
+                if (isBeaten) { ctx.fillStyle = '#ff0000'; ctx.fillText("ESCAPED (BARELY).", canvas.width/2, 250); } 
+                else { ctx.fillStyle = '#00ff00'; ctx.fillText("ESCAPED SUCCESSFULLY.", canvas.width/2, 250); }
+            }
+            if (intermissionTimer > 180) {
+                ctx.fillStyle = '#aaa';
+                ctx.fillText("You missed the Final Exam completely.", canvas.width/2, 300);
+            }
+            if (intermissionTimer > 300) {
+                ctx.fillStyle = '#fff';
+                ctx.fillText("DAY 6: AFTER SCHOOL", canvas.width/2, 350);
+            }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        }
+        else if (currentDay === 6) {
+            // Post-Exam Intermission (from Stealth Route)
+            if (intermissionTimer > 60) ctx.fillText("DAY 5 COMPLETED.", canvas.width/2, 250);
+            if (intermissionTimer > 180) {
+                ctx.fillStyle = '#aaa';
+                if (eventPhase === 99) ctx.fillText("Your cheating paid off.", canvas.width/2, 300);
+                else if (eventPhase === 98) ctx.fillText("You got a big FAT ZERO...", canvas.width/2, 300);
+            }
+            if (intermissionTimer > 300) {
+                ctx.fillStyle = '#fff';
+                ctx.fillText("DAY 6: AFTER SCHOOL", canvas.width/2, 350);
+            }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        }
+        else if (currentDay === 7) {
+            if (intermissionTimer > 60) { ctx.fillStyle = '#ffaa00'; ctx.fillText("END OF PART 1.", canvas.width/2, 250); }
+            if (intermissionTimer > 180) { ctx.fillStyle = '#aaa'; ctx.fillText("Thanks for playing this operation.", canvas.width/2, 300); }
+            if (intermissionTimer > 300) { ctx.fillStyle = '#fff'; ctx.fillText("To be continued...", canvas.width/2, 350); }
+            if (intermissionTimer > 400) canProceedToNext = true;
+        }
+
+        if (canProceedToNext) {
+            let btnX = 300; let btnY = 450; let btnW = 200; let btnH = 50;
+            ctx.fillStyle = (Math.floor(intermissionTimer / 20) % 2 === 0) ? '#00aa00' : '#008800';
+            ctx.fillRect(btnX, btnY, btnW, btnH);
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.strokeRect(btnX, btnY, btnW, btnH);
+            ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+            ctx.fillText("NEXT >", btnX + btnW/2, btnY + btnH/2 + 2);
+            ctx.textBaseline = 'alphabetic'; 
+        }
+        ctx.textAlign = 'left';
+    }
+
+    function drawBlackScreen() {
+        blackScreenTimer++;
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (blackScreenTimer > 30 && blackScreenTimer < 90) {
+            ctx.fillStyle = '#fff';
+            ctx.font = '40px "Press Start 2P"';
+            ctx.textAlign = 'center';
+            ctx.fillText("* CRASH *", canvas.width/2 + (Math.random()*10-5), canvas.height/2 + (Math.random()*10-5));
+            ctx.textAlign = 'left';
+        }
+
+        if (blackScreenTimer >= 120) {
+            flickerTimer = 180; 
+            panicStudent.jumped = true; 
+            windowsArr[0].broken = true; 
+            
+            let winCenterX = 60;
+            let winCenterY = 280;
+            
+            students.forEach((s, i) => {
+                s.isSpectator = true;
+                let randRadius = Math.random() * 80 + 30; 
+                let randAngle = -Math.PI/2 + (Math.random() * Math.PI); 
+                s.targetX = winCenterX + Math.cos(randAngle) * randRadius;
+                s.targetY = winCenterY + Math.sin(randAngle) * randRadius;
+                if(s.targetX < 40) s.targetX = 40; 
+            });
+
+            eventPhase = 5;
+            lookTimer = 0;
+            currentState = STATES.EVENT_ACTION;
+        }
+    }
+
+    function drawDevStop() {
+        devStopTimer++;
+        ctx.fillStyle = (Math.random() > 0.95) ? '#111' : '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+        glitchLines.forEach(line => {
+            line.y += line.speed;
+            if(line.y > canvas.height) line.y = 0;
+            ctx.fillRect(0, line.y, canvas.width, line.h);
+        });
+
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+
+        ctx.font = '30px "Press Start 2P"';
+        ctx.textAlign = 'center';
+
+        const offset = (Math.random() > 0.8) ? (Math.random() * 10 - 5) : 0;
+        const dayStr = "PART 1 COMPLETED";
+
+        ctx.fillStyle = 'rgba(255,0,0,0.8)';
+        ctx.fillText(dayStr, cx + offset + 2, cy - 60);
+        ctx.fillStyle = 'rgba(0,255,255,0.8)';
+        ctx.fillText(dayStr, cx + offset - 2, cy - 60);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(dayStr, cx + offset, cy - 60);
+
+        ctx.font = '18px "Press Start 2P"';
+        ctx.fillStyle = '#ff3333';
+        ctx.fillText("PART 2 IN DEVELOPMENT", cx, cy + 20);
+        ctx.fillStyle = '#666';
+        ctx.fillText("THANKS FOR PLAYING", cx, cy + 80);
+
+        if (devStopTimer % 60 < 30) {
+            ctx.fillStyle = '#fff';
+            ctx.font = '10px "Press Start 2P"';
+            ctx.fillText("[ PRESS ESC TO RESTART ]", cx, canvas.height - 50);
+        }
+        ctx.textAlign = 'left';
+    }
+
+    function drawFade() {
+        let alpha = fadeTimer < 30 ? fadeTimer/30 : 1 - (fadeTimer-30)/30;
+        ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+    // --- MAIN LOOP ---
+    function update() {
+        hitMarkers.forEach(hm => hm.life--);
+        hitMarkers = hitMarkers.filter(hm => hm.life > 0);
+
+        if (flickerTimer > 0 && currentState !== STATES.BLACK_SCREEN) {
+            flickerTimer--;
+        }
+
+        if (currentState === STATES.FADE) {
+            fadeTimer++;
+            if (fadeTimer === 30 && fadeAction) {
+                fadeAction();
+                fadeAction = null;
+            }
+            if (fadeTimer >= 60) currentState = STATES.PLAYING;
+            return;
+        }
+        
+        if (currentState === STATES.CHOICE) {
+            if (keys['1']) {
+                keys['1'] = false;
+                startFade(() => { startDay4StealHub(); });
+            } else if (keys['2']) {
+                keys['2'] = false;
+                startFade(() => { startDay4Escape(); });
+            }
+            return;
+        }
+
+        if (currentState === STATES.EXAM_PLAY && !dialogueRunning) {
+            if (examTimer > 0) examTimer--;
+            else submitExam(); 
+        }
+
+        if (currentState === STATES.PLAYING || currentState === STATES.EVENT_ACTION || currentState === STATES.RETURN) {
+            
+            if (teacher && !inCorridor && !inBathroom && !inFight && !inStealHub && !inRoom && !inPark) {
+                if (teacher.targetFovSpan !== undefined) {
+                    teacher.fovSpan += (teacher.targetFovSpan - teacher.fovSpan) * 0.05;
+                }
+                if (teacher.targetFovRadius !== undefined) {
+                    teacher.fovRadius += (teacher.targetFovRadius - teacher.fovRadius) * 0.05;
+                }
+                if (teacher.targetAngle !== undefined) {
+                    let angleDiff = teacher.targetAngle - teacher.angle;
+                    while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                    while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+                    teacher.angle += angleDiff * 0.05;
+                }
+            }
+
+            if (currentState === STATES.RETURN) {
+                returnToSeat();
+            } else {
+                movePlayer();
+                
+                if (inStealHub && keys.w) {
+                    doors.forEach((d, i) => {
+                        if (Math.abs(player.x - (d.x + 40)) < 50 && player.y < 80) {
+                            keys.w = false;
+                            startFade(() => { initMapRoom(i); });
+                        }
+                    });
+                }
+                if (inRoom && keys.s && player.y > 500) {
+                    keys.s = false;
+                    startFade(() => { initMapStealHub(); player.x = doors[currentRoomIndex].x + 40; player.y = 80; });
+                }
+                if (inRoom && keys[' '] && player.y < 280 && Math.abs(player.x - 400) < 150 && !dialogueRunning && currentState === STATES.PLAYING) {
+                    keys[' '] = false;
+                    if (currentRoomIndex === paperRoomIndex) {
+                        examPage = 0;
+                        currentState = STATES.EXAM_VIEW;
+                    } else {
+                        showDialogue(["SYSTEM: The papers are not here... Look in another room!"]);
+                    }
+                }
+
+                if (inBathroom && currentDay === 2.5) {
+                    handleShoving();
+                } else if (!inFight && !inStealHub && !inRoom && !inPark) {
+                    if (!checkCaught()) updateCheating();
+                }
+            }
+
+            if (!inBathroom && !inPrincipal && !inFight && !inRoom && !inPark) {
+                updateEnemies();
+                if (currentDay === 2 && !dialogueRunning) handleDay2Event();
+                if (currentDay === 3 && !dialogueRunning) handleDay3Event();
+            }
+
+            if (inCorridor && (currentDay === 4.1 || currentDay === 4.2)) {
+                let exitZone = {x: levelWidth - 150, y: 250, w: 100, h: 100};
+                if (player.x > exitZone.x && player.x < exitZone.x + exitZone.w &&
+                    player.y > exitZone.y && player.y < exitZone.y + exitZone.h) {
+                    startFade(() => {
+                        startFightScene();
+                    });
+                }
+            }
+
+            if (inFight && !dialogueRunning) {
+                if (player.punchCooldown > 0) player.punchCooldown--;
+
+                let leader = enemies.find(e => e.isLeader);
+                if (leader && leader.hp > 0 && leader.hp <= leader.maxHp / 2 && !leader.calledBackup) {
+                    leader.calledBackup = true;
+                    showDialogue(["BULLY: HEY BOYS! GET HIM!"]);
+                    
+                    for(let i=0; i<6; i++) {
+                        let angle = (i / 6) * Math.PI * 2;
+                        enemies.push({
+                            x: 400 + Math.cos(angle)*350, y: 300 + Math.sin(angle)*250, 
+                            radius: 18, color: '#550000', speed: 1.3 + Math.random()*0.5,
+                            hp: 50, maxHp: 50, vx: 0, vy: 0, cooldown: 0, isThug: true, state: 'approach'
+                        });
+                    }
+                    return; 
+                }
+
+                if (mouseDown && player.punchCooldown <= 0) {
+                    player.punchCooldown = 15;
+                    let punched = false;
+                    enemies.forEach(e => {
+                        if (e.hp > 0 && Math.hypot(e.x - player.x, e.y - player.y) < 60) {
+                            e.hp -= 25; 
+                            let angle = Math.atan2(e.y - player.y, e.x - player.x);
+                            e.vx = Math.cos(angle) * 10;
+                            e.vy = Math.sin(angle) * 10;
+                            punched = true;
+                        }
+                    });
+                    if (punched) {
+                        let pSnd = Math.random() > 0.5 ? sndPunch1 : sndPunch2;
+                        pSnd.currentTime = 0; pSnd.play().catch(()=>{});
+                        cameraShake = 5;
+                    }
+                    mouseDown = false;
+                }
+
+                let aliveCount = 0;
+                enemies.forEach(e1 => {
+                    if(e1.hp <= 0) return;
+                    enemies.forEach(e2 => {
+                        if(e1 === e2 || e2.hp <= 0) return;
+                        let d = Math.hypot(e2.x - e1.x, e2.y - e1.y);
+                        if(d < 35) { 
+                            let a = Math.atan2(e1.y - e2.y, e1.x - e2.x);
+                            e1.x += Math.cos(a) * 2;
+                            e1.y += Math.sin(a) * 2;
+                        }
+                    });
+                });
+
+                enemies.forEach(e => {
+                    if (e.hp > 0) {
+                        aliveCount++;
+                        if (e.cooldown > 0) e.cooldown--;
+                        
+                        e.x += e.vx; e.y += e.vy;
+                        e.vx *= 0.8; e.vy *= 0.8;
+
+                        let dist = Math.hypot(player.x - e.x, player.y - e.y);
+                        let angleToPlayer = Math.atan2(player.y - e.y, player.x - e.x);
+
+                        if (dist > 120) e.state = 'approach';
+                        else if (e.cooldown > 0) e.state = 'retreat';
+                        else if (dist < 45) e.state = 'attack';
+                        else e.state = 'circle';
+
+                        if (e.state === 'approach') {
+                            e.x += Math.cos(angleToPlayer) * e.speed;
+                            e.y += Math.sin(angleToPlayer) * e.speed;
+                        } else if (e.state === 'retreat') {
+                            e.x -= Math.cos(angleToPlayer) * (e.speed * 0.6);
+                            e.y -= Math.sin(angleToPlayer) * (e.speed * 0.6);
+                        } else if (e.state === 'circle') {
+                            e.x += Math.cos(angleToPlayer + Math.PI/2) * e.speed; 
+                            e.y += Math.sin(angleToPlayer + Math.PI/2) * e.speed;
+                            e.x += Math.cos(angleToPlayer) * (e.speed * 0.3); 
+                            e.y += Math.sin(angleToPlayer) * (e.speed * 0.3);
+                        }
+
+                        if (dist <= 50 && e.cooldown <= 0) {
+                            player.hp -= (e.isLeader ? 7 : 5); 
+                            e.cooldown = 80; 
+                            let pSnd = Math.random() > 0.5 ? sndPunch1 : sndPunch2;
+                            pSnd.currentTime = 0; pSnd.play().catch(()=>{});
+                            cameraShake = e.isLeader ? 15 : 8;
+                        }
+                        
+                        if(e.x < 20) e.x = 20; if(e.x > levelWidth-20) e.x = levelWidth-20;
+                        if(e.y < 20) e.y = 20; if(e.y > levelHeight-20) e.y = levelHeight-20;
+                    }
+                });
+
+                if (aliveCount === 0 && eventPhase === 0) {
+                    eventPhase = 1;
+                    isBeaten = false;
+                    showDialogue(["YOU: Stay down!", "SYSTEM: You defeated the ambushers."]);
+                } else if (player.hp <= 0 && eventPhase === 0) {
+                    eventPhase = 1;
+                    isBeaten = true;
+                    showDialogue(["BULLY: You cheating loser, you asked for this.", "SYSTEM: You were beaten up badly. Everything hurts."]);
+                }
+            }
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (currentState === STATES.DEV_STOP) { drawDevStop(); return; }
+        if (currentState === STATES.INTERMISSION) { drawIntermission(); return; }
+        if (currentState === STATES.BLACK_SCREEN) { drawBlackScreen(); return; }
+
+        // --- KAMERA HESAPLAMALARI ---
+        camX = 0; camY = 0;
+        if (levelWidth > canvas.width || levelHeight > canvas.height) {
+            camX = player.x - canvas.width / 2;
+            camY = player.y - canvas.height / 2;
+            
+            if (camX < 0) camX = 0;
+            if (camX > levelWidth - canvas.width) camX = levelWidth - canvas.width;
+            if (camY < 0) camY = 0;
+            if (camY > levelHeight - canvas.height) camY = levelHeight - canvas.height;
+        }
+
+        ctx.save();
+        
+        ctx.fillStyle = inPark ? '#2e7d32' : (inBathroom ? '#4a5c66' : (inCorridor ? '#2c3e50' : (inPrincipal ? '#3e2723' : (inFight ? '#2b2b2b' : (inStealHub ? '#1e3246' : (inRoom ? '#2c3e50' : 'rgba(0,0,0,0)'))))));
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.translate(-camX, -camY);
+
+        if (cameraShake > 0) {
+            ctx.translate(Math.random() * cameraShake - cameraShake/2, Math.random() * cameraShake - cameraShake/2);
+            if (flickerTimer <= 0) cameraShake--; 
+        }
+
+        if (flickerTimer > 0) {
+            let hues = [0, 90, 180, 270];
+            let randHue = hues[Math.floor(Math.random() * hues.length)];
+            let inv = Math.random() > 0.5 ? 100 : 0;
+            ctx.filter = `invert(${inv}%) hue-rotate(${randHue}deg) contrast(200%)`;
+        } else { ctx.filter = 'none'; }
+
+        // Odadaki Halılar ve Park Zeminleri
+        if (inRoom || inPark) {
+            safeZones.forEach(sz => {
+                ctx.fillStyle = sz.customColor;
+                ctx.fillRect(sz.x, sz.y, sz.w, sz.h);
+            });
+        }
+
+        // Dünya çizimleri
+        if (inBathroom) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            for(let i=0; i<800; i+=40) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,600); ctx.stroke(); }
+            for(let i=0; i<600; i+=40) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(800,i); ctx.stroke(); }
+        } else if (inCorridor) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+            for(let i=0; i<levelWidth; i+=50) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,levelHeight); ctx.stroke(); }
+            for(let i=0; i<levelHeight; i+=50) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(levelWidth,i); ctx.stroke(); }
+
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.4)';
+            ctx.fillRect(levelWidth - 150, 250, 100, 100);
+            ctx.fillStyle = '#00FF00';
+            ctx.font = '16px "Press Start 2P"';
+            ctx.fillText("EXIT", levelWidth - 130, 305);
+
+            safeZones.forEach(sz => {
+                ctx.fillStyle = '#1a252f'; 
+                ctx.fillRect(sz.x, sz.y, sz.w, sz.h);
+                ctx.strokeStyle = '#2ecc71';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(sz.x, sz.y, sz.w, sz.h);
+                
+                ctx.fillStyle = 'rgba(46, 204, 113, 0.5)';
+                ctx.font = '10px "Press Start 2P"';
+                ctx.fillText("HIDE", sz.x + sz.w/2 - 25, sz.y + sz.h/2 + 5);
+            });
+        } else if (inStealHub) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+            for(let i=0; i<levelWidth; i+=50) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,levelHeight); ctx.stroke(); }
+            for(let i=0; i<levelHeight; i+=50) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(levelWidth,i); ctx.stroke(); }
+            
+            doors.forEach(d => {
+                ctx.fillStyle = '#5c4033';
+                ctx.fillRect(d.x, 0, 80, 40);
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px "Press Start 2P"';
+                ctx.fillText(d.name, d.x - 30, 60);
+                ctx.fillStyle = '#222';
+                ctx.fillRect(d.x + 50, 20, 10, 10); 
+            });
+
+            safeZones.forEach(sz => {
+                ctx.fillStyle = '#1a252f'; 
+                ctx.fillRect(sz.x, sz.y, sz.w, sz.h);
+                ctx.strokeStyle = '#2ecc71';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(sz.x, sz.y, sz.w, sz.h);
+            });
+        } else if (inRoom) {
+            ctx.fillStyle = '#fff';
+            ctx.font = '10px "Press Start 2P"';
+            ctx.fillText("SEARCH DESK (SPACE)", 290, 130);
+            
+            ctx.fillStyle = '#5c4033';
+            ctx.fillRect(350, 550, 100, 50); 
+            ctx.fillStyle = '#fff';
+            ctx.fillText("EXIT (S)", 365, 580);
+        } else if (inFight) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+            for(let i=0; i<levelWidth; i+=30) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,levelHeight); ctx.stroke(); }
+            for(let i=0; i<levelHeight; i+=30) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(levelWidth,i); ctx.stroke(); }
+        }
+
+        if (!inBathroom && !inCorridor && !inPrincipal && !inFight && !inStealHub && !inRoom && !inPark) {
+            windowsArr.forEach(w => {
+                ctx.fillStyle = w.broken ? '#113344' : '#66ccff'; 
+                ctx.fillRect(w.x, w.y, w.w, w.h);
+                ctx.strokeStyle = '#000';
+                ctx.strokeRect(w.x, w.y, w.w, w.h);
+                
+                if (w.broken) {
+                    ctx.beginPath();
+                    ctx.moveTo(w.x, w.y + 20);
+                    ctx.lineTo(w.x + 10, w.y + 30);
+                    ctx.lineTo(w.x, w.y + 50);
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            });
+        }
+
+        desks.forEach(d => {
+            if (inBathroom || inCorridor || inPrincipal || inFight || inStealHub || inRoom || inPark) {
+                ctx.fillStyle = d.customColor;
+                ctx.fillRect(d.x, d.y, d.w, d.h);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#222';
+                ctx.strokeRect(d.x, d.y, d.w, d.h);
+            } else {
+                if (d.isBoard) {
+                    ctx.fillStyle = '#2e8b57';
+                    ctx.fillRect(d.x, d.y, d.w, d.h);
+                    ctx.lineWidth = 4;
+                    ctx.strokeStyle = '#000';
+                    ctx.strokeRect(d.x, d.y, d.w, d.h);
+                } else {
+                    ctx.fillStyle = '#8B4513';
+                    ctx.fillRect(d.x, d.y, d.w, d.h);
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = '#000';
+                    ctx.strokeRect(d.x, d.y, d.w, d.h);
+                    
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(d.x + 25, d.y + 10, 16, 12); 
+                    ctx.strokeRect(d.x + 25, d.y + 10, 16, 12);
+                    ctx.fillRect(d.x + 85, d.y + 10, 16, 12);
+                    ctx.strokeRect(d.x + 85, d.y + 10, 16, 12);
+                }
+            }
+        });
+
+        if (!inBathroom && !inCorridor && !inPrincipal && !inFight && !inStealHub && !inRoom && !inPark) {
+            students.forEach(s => drawEntity(s));
+            if (currentDay < 3 && !panicStudent.jumped) drawEntity(panicStudent); 
+        } else if (inBathroom) {
+            if (currentDay === 1) drawEntity(friendStudent);
+            if (currentDay === 2.5) drawEntity(targetStudent);
+        } else if (inPark) {
+            drawEntity(panicStudent);
+        }
+
+        if (!inBathroom && !inCorridor && !inPrincipal && !inFight && !inStealHub && !inRoom && !inPark && (currentDay < 3.9 || currentDay >= 5)) {
+            drawEntity(targetStudent);
+        }
+        
+        if (inPrincipal && cameraShake > 0) {
+            let principal = enemies[0];
+            if (principal) {
+                principal.x = player.x + (Math.random() * 60 - 30);
+                principal.y = player.y + (Math.random() * 60 - 30) - 20;
+                ctx.fillStyle = `rgba(255, 0, 0, 0.4)`;
+                ctx.fillRect(0, 0, levelWidth, levelHeight);
+            }
+        } else if (inPrincipal) {
+            let principal = enemies[0];
+            if (principal) {
+                principal.x += (400 - principal.x) * 0.15;
+                principal.y += (150 - principal.y) * 0.15;
+            }
+        }
+
+        enemies.forEach(e => drawEntity(e));
+        drawFOV();
+        drawEntity(player, true); 
+
+        hitMarkers.forEach(hm => {
+            ctx.save();
+            ctx.translate(hm.x, hm.y);
+            ctx.rotate(hm.rot);
+            ctx.fillStyle = hm.color;
+            ctx.font = '24px "Press Start 2P"';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 5;
+            ctx.strokeText(hm.text, 0, 0);
+            ctx.fillText(hm.text, 0, 0);
+            ctx.restore();
+        });
+
+        let inSafeZone = false;
+        if (inCorridor || inStealHub) {
+            for (let sz of safeZones) {
+                if (player.x > sz.x && player.x < sz.x + sz.w &&
+                    player.y > sz.y && player.y < sz.y + sz.h) {
+                    inSafeZone = true; break;
+                }
+            }
+        }
+        let distToStart = Math.hypot(player.x - player.startX, player.y - player.startY);
+        if (currentState !== STATES.CAUGHT && (currentDay < 3.9 || currentDay >= 5) && distToStart < 30 && !inCorridor && !inFight && !inStealHub && !inRoom && !inPark) {
+            inSafeZone = true;
+        }
+
+        if (inSafeZone && currentState !== STATES.CAUGHT && !inBathroom && !inPrincipal && !inFight && !inRoom && !inPark) {
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.3)';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, 20, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#00FF00';
+            ctx.font = '10px "Press Start 2P"';
+            ctx.fillText("HIDDEN", player.x - 15, player.y - 25);
+        }
+
+        if (isNight) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.95)';
+            ctx.beginPath();
+            ctx.rect(camX, camY, canvas.width, canvas.height); 
+            ctx.arc(player.x, player.y, 100, 0, Math.PI * 2, true); 
+            ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Choices & Exam UI
+        if (currentState === STATES.CHOICE) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#fff';
+            ctx.font = '16px "Press Start 2P"';
+            ctx.fillText("MAKE A CHOICE:", 250, 200);
+            
+            ctx.fillStyle = '#336699'; ctx.fillRect(120, 250, 560, 50);
+            ctx.fillStyle = '#fff'; ctx.fillText("[1] STEAL THE ANSWER KEY (Stealth)", 135, 282);
+
+            ctx.fillStyle = '#880000'; ctx.fillRect(120, 320, 560, 50);
+            ctx.fillStyle = '#fff'; ctx.fillText("[2] ESCAPE THE SCHOOL (Action)", 170, 352);
+        }
+        else if (currentState === STATES.EXAM_VIEW || currentState === STATES.EXAM_PLAY) {
+            // Background
+            ctx.fillStyle = 'rgba(0,0,0,0.8)';
+            ctx.fillRect(0,0,canvas.width, canvas.height);
+            // Paper
+            ctx.fillStyle = '#f9f6f0';
+            ctx.fillRect(100, 50, 600, 500);
+            // Margin Line
+            ctx.strokeStyle = '#e0dcd3'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(110, 50); ctx.lineTo(110, 550); ctx.stroke();
+            
+            if (currentState === STATES.EXAM_PLAY) {
+                let minutes = Math.floor((examTimer / 60) / 60);
+                let seconds = Math.floor((examTimer / 60) % 60);
+                let timeStr = minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+                ctx.fillStyle = examTimer < 1800 ? '#ff5555' : '#fff';
+                ctx.font = '16px "Press Start 2P"';
+                ctx.fillText("TIME: " + timeStr, 580, 40);
+            }
+
+            // Titles
+            ctx.fillStyle = '#000088'; 
+            ctx.font = '14px "Press Start 2P"';
+            let title = currentState === STATES.EXAM_VIEW ? "STOLEN ANSWER KEY" : "ADVANCED MATH FINAL";
+            ctx.fillText(title, 140, 90);
+            ctx.font = '10px "Press Start 2P"';
+            ctx.fillText("Page: " + (examPage+1) + "/2", 580, 90);
+
+            // Questions Output
+            ctx.lineWidth = 1;
+            let startIdx = examPage * 4;
+            for (let i = 0; i < 4; i++) {
+                let qIdx = startIdx + i;
+                if (qIdx >= examQuestions.length) break;
+                let eq = examQuestions[qIdx];
+                let baseY = 140 + i * 85;
+
+                ctx.fillStyle = '#000088';
+                ctx.fillText(eq.q, 130, baseY);
+
+                for (let j = 0; j < 4; j++) {
+                    let boxX = 130 + j * 115;
+                    let boxY = baseY + 15;
+
+                    ctx.strokeStyle = '#000088';
+                    ctx.strokeRect(boxX, boxY, 12, 12); 
+
+                    let isChecked = false;
+                    if (currentState === STATES.EXAM_PLAY && examAnswers[qIdx] === j) isChecked = true;
+                    if (currentState === STATES.EXAM_VIEW && eq.ans === j) {
+                        isChecked = true;
+                        ctx.strokeStyle = 'red';
+                        ctx.beginPath();
+                        ctx.arc(boxX + 6, boxY + 6, 12, 0, Math.PI*2);
+                        ctx.stroke();
+                        ctx.strokeStyle = '#000088';
+                    }
+
+                    if (isChecked) {
+                        ctx.fillStyle = currentState === STATES.EXAM_VIEW ? 'red' : '#000088';
+                        ctx.fillRect(boxX + 2, boxY + 2, 8, 8);
+                    }
+
+                    ctx.fillStyle = '#000088';
+                    let optLetters = ["A", "B", "C", "D"];
+                    ctx.fillText(optLetters[j] + ") " + eq.options[j], boxX + 18, boxY + 11);
+                }
+            }
+
+            // Buttons
+            ctx.font = '12px "Press Start 2P"';
+            if (examPage === 0) {
+                ctx.fillStyle = '#336699'; ctx.fillRect(500, 480, 150, 40);
+                ctx.fillStyle = '#fff'; ctx.fillText("Next >", 540, 505);
+            } else {
+                ctx.fillStyle = '#336699'; ctx.fillRect(150, 480, 150, 40);
+                ctx.fillStyle = '#fff'; ctx.fillText("< Prev", 190, 505);
+
+                ctx.fillStyle = currentState === STATES.EXAM_VIEW ? '#aa0000' : '#008800';
+                ctx.fillRect(500, 480, 150, 40);
+                ctx.fillStyle = '#fff';
+                ctx.fillText(currentState === STATES.EXAM_VIEW ? "DROP PAPER" : "SUBMIT EXAM", 515, 505);
+            }
+        }
+
+        // HUD
+        if (inFight) {
+            ctx.fillStyle = '#fff';
+            ctx.font = '12px "Press Start 2P"';
+            ctx.fillText("HP: " + Math.max(0, player.hp), 20, 30);
+            ctx.fillStyle = 'red';
+            ctx.fillRect(20, 40, 200, 20);
+            ctx.fillStyle = '#00FF00';
+            ctx.fillRect(20, 40, 200 * (Math.max(0, player.hp)/100), 20);
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(20, 40, 200, 20);
+        }
+
+        if (currentState === STATES.FADE) drawFade();
+
+        drawCheatBar();
+        drawDialogues(); 
+    }
+
+    function loop() {
+        update();
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    startDay1();
+    loop();
+
+</script>
+</body>
+</html>
